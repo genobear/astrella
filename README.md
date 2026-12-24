@@ -1,7 +1,7 @@
 # Astrella solver
 
 A Windows app that watches the Android game Astrella over wifi and shows each board solved as soon
-as it appears. It can also play the board on the phone, and queue for tournaments.
+as it appears. It can also play the board on the phone, and queue for tournaments or ranked races.
 
 Astrella boards are Star Battle puzzles: every row, column and coloured region holds the same
 number of stars, and stars never touch. The [game notes](.claude/skills/astrella-game/SKILL.md)
@@ -23,7 +23,8 @@ cover the rules, modes and controls.
 | Auto-solve, Natural | Solves step by step at a person's pace, X's included |
 | Thinking time | With Natural: how long to think when no move is obvious, from 0 to 300% of what is usual for the board, which is more on boards with more stars. Each time is random. Obvious stars go down quickly, one after the other |
 | Finger speed | With Fast and Natural: how quickly the finger gets from one tap to the next, from 50 to 300% of the usual speed. Each time is random, and slightly longer when the next spot is further away. Swiping a line of X's always takes the same time. At 300% it does not pause at all, which is as fast as the phone can go |
-| Auto-queue tournaments | Enters and plays the number of tournaments you set, **paying the coin entry each time** |
+| Auto-queue, Tournament | Enters and plays the number of tournaments you set, **paying the coin entry each time** |
+| Auto-queue, Ranked | Finds and plays the number of ranked races you set, one after the other. They cost no coins, but each one changes your ELO |
 
 Under the board, **Solved** shows the answer and **Live** shows the board as it is on the phone right
 now, with the stars and X's placed so far. Live keeps reading the screen while auto-solve taps, and
@@ -31,7 +32,8 @@ celebrates when the last star is placed, with the time the board took.
 
 The app remembers your options between launches. The phone is only touched while one of these is on
 and the app is started, so with auto-queue left on, pressing **Start** carries on entering
-tournaments.
+tournaments or ranked races. It queues for one or the other, never both: switch it off to change
+which, or how many.
 
 New versions download by themselves and install when you close the app, or straight away with
 the **Update** button at the top of the window. The cog beside it opens the settings, which show your
@@ -59,7 +61,7 @@ This saves the solved board in `solved/`. Use `--stars` and `--size` to force th
 | `src/watch.py` | The phone: pairing, connecting, screen capture, spotting boards |
 | `src/solve.py` | Reads a board from an image, solves it and draws the answer |
 | `src/play.py` | Auto-solve |
-| `src/tournament.py` | Decides what to press between tournament races |
+| `src/queues.py` | Decides what to press between races, in tournaments and in ranked |
 | `src/words.py` | Reads text on the phone's screen |
 
 The window starts the engine and they talk in lines of JSON, listed at the top of `src/engine.py`.

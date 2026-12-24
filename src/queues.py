@@ -1,7 +1,7 @@
-"""Tournament auto-queue: decides what to press on the screens around the races.
+"""Auto-queue: decides what to press on the screens around the races.
 
-It enters a tournament and plays it to the end. Races start by themselves, so between them it
-waits.
+Tournament enters a tournament and plays it to the end. Races start by themselves, so between them
+it waits. Ranked finds one ranked race after another. Only one of the two can be on.
 """
 import re, time
 
@@ -11,10 +11,21 @@ LOST = 25                        # seconds on an unknown screen before giving up
 FOLLOW = 900                     # the same on a page with the groups or bracket, as when knocked out
 
 
-class Tournament:
+def finder(lines):
+    """-> line(pattern), which gives the box of the first line of text that matches, or None"""
+    return lambda pattern: next((box for t, box in lines
+                                 if re.search(pattern, t.strip(), re.I)), None)
+
+
+def on_menu(text):
+    return "daily puzzle" in text and "quick game" in text
+
+
+class Queue:
     """step() takes the words on screen -> (status, point to press or None).
 
     Afterwards `done` holds the reason once the queue has ended by itself."""
+    noun = ""                                    # what is played `limit` times
 
     def __init__(self, limit, clock=time.time):
         self.limit, self.clock = limit, clock
@@ -30,7 +41,7 @@ class Tournament:
         self.known_at, self.pressed = self.clock(), None
 
     def count(self):
-        return f"Tournament {self.finished + 1} of {self.limit}"
+        return f"{self.noun} {self.finished + 1} of {self.limit}"
 
     def end(self, reason):
         self.done = reason
@@ -53,20 +64,31 @@ class Tournament:
         self.known_at, self.pressed = self.clock(), None
         return status, None
 
-    def step(self, lines):
-        text = " ".join(t for t, _ in lines).lower()
+    def next(self, name, box):
+        """One is over, and this button starts another."""
+        if self.running:
+            self.finished, self.running = self.finished + 1, False
+        if self.finished >= self.limit:
+            return self.end(f"Finished - played {self.finished} "
+                            f"{self.noun.lower()}{'s' * (self.finished != 1)}")
+        return self.press(name, box, self.count() + " - next one")
 
-        def line(pattern):
-            return next((box for t, box in lines if re.search(pattern, t.strip(), re.I)), None)
+    def unknown(self, status, patience=LOST):
+        """Maybe only a page on its way in, so give it some time."""
+        if self.clock() - self.known_at > patience:
+            return self.end("Stopped - this screen is new to me")
+        return status, None
+
+
+class Tournament(Queue):
+    noun = "Tournament"
+
+    def step(self, lines):
+        text, line = " ".join(t for t, _ in lines).lower(), finder(lines)
         seated = re.search(r"\b(\d+) players? \W* ?empty seats", text)
         again = line(r"^\W*another tourn")
         if again:
-            if self.running:
-                self.finished, self.running = self.finished + 1, False
-            if self.finished >= self.limit:
-                return self.end(f"Finished - played {self.finished} "
-                                f"tournament{'s' * (self.finished != 1)}")
-            return self.press("Another tournament", again, self.count() + " - next one")
+            return self.next("Another tournament", again)
         if "enter the tournament for" in text:
             return self.press("Enter", line(r"^enter$") or (0, 0, 0, 0),
                               self.count() + " - entering")
@@ -80,10 +102,28 @@ class Tournament:
         if re.search(r"race in|starts in|waiting for the other duels", text):
             self.running = True
             return self.wait(self.count() + " - next race soon")
-        if "daily puzzle" in text and "quick game" in text:
+        if on_menu(text):
             return self.press("Tournament", line(r"^tournament$"), "Opening Tournament")
-        following = re.search(r"\b(bracket|group a)\b", text)
-        if self.clock() - self.known_at > (FOLLOW if following else LOST):
-            return self.end("Stopped - this screen is new to me")
-        return ("Waiting for the tournament to finish" if following
-                else "Looking for the tournament"), None
+        if re.search(r"\b(bracket|group a)\b", text):
+            return self.unknown("Waiting for the tournament to finish", FOLLOW)
+        return self.unknown("Looking for the tournament")
+
+
+class Ranked(Queue):
+    noun = "Race"
+
+    def step(self, lines):
+        text, line = " ".join(t for t, _ in lines).lower(), finder(lines)
+        again, find = line(r"\brace again$"), line(r"\bfind match$")
+        if again:
+            return self.next("Race again", again)
+        if find:
+            return self.press("Find match", find, self.count() + " - finding an opponent")
+        if "finding an opponent" in text or line(r"^cancel search$"):
+            return self.wait(self.count() + " - finding an opponent")
+        if on_menu(text):
+            return self.press("Ranked", line(r"^ranked$"), "Opening Ranked")
+        return self.unknown("Looking for the ranked race")
+
+
+QUEUES = {"tournament": Tournament, "ranked": Ranked}

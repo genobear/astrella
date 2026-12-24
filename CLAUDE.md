@@ -55,6 +55,7 @@ list and how to build and release.
 - The app looks for the phone itself (`discover` in `src/watch.py`), because adb's own search
   misses it on PCs with VPN or virtual network adapters. Wireless debugging changes its port each
   time it is switched on.
-- The tournament queue reads the buttons with Windows' own text reader. A screen it does not know
-  stops it and is saved as `solved/unknown-*.png`; teach it in `Tournament.step`. Turning it
-  on is the player's permission to pay the coin entry every time.
+- The queues (`src/queues.py`) read the buttons with Windows' own text reader. A screen they do not
+  know stops them and is saved as `solved/unknown-*.png`; teach it in `Tournament.step` or
+  `Ranked.step`. Turning the tournament queue on is the player's permission to pay the coin entry
+  every time, so which queue it is (`queue_for`) cannot change while it is on.

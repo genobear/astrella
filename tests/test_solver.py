@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import engine, play, watch, words                                  # noqa: E401,F401
 from pretend_phone import install
 from solve import PALETTE, read_again, read_board, render, solve_board, valid
-from tournament import LOST, Tournament
+from queues import LOST, Ranked, Tournament
 
 ONE_STAR = """
 BBBEEEEA
@@ -243,13 +243,13 @@ class EngineTest(unittest.TestCase):
 
     def test_remembers_options(self):
         e = self.open()
-        self.assertEqual((e.auto, e.tournament), (None, None))
+        self.assertEqual((e.auto, e.queued), (None, None))
         e.do({"do": "set", "on_top": False, "mode": "fast", "rounds": 7, "think_percent": 140,
               "finger_percent": 200})
         e.do({"do": "set", "queue": True})       # turns auto-solve on too
 
         e = self.open()
-        self.assertEqual((e.auto, e.tournament.limit), ("fast", 7))
+        self.assertEqual((e.auto, e.queued.limit), ("fast", 7))
         self.assertFalse(e.options["on_top"])
         self.assertEqual(e.options["think_percent"], 140)
         e.do({"do": "set", "think_percent": 999})
@@ -267,16 +267,33 @@ class EngineTest(unittest.TestCase):
         e.do({"do": "set", "queue": True})
         e.do({"do": "set", "auto": False})
         self.assertFalse(e.options["queue"])
-        self.assertIsNone(e.tournament)
+        self.assertIsNone(e.queued)
+
+    def test_queues_for_one_or_the_other(self):
+        e = self.open()
+        e.do({"do": "set", "rounds": 2, "races": 9, "queue_for": "ranked"})
+        self.assertIsNone(e.queued)              # chosen, but not on
+        e.do({"do": "set", "queue": True})
+        self.assertEqual((type(e.queued), e.queued.limit), (Ranked, 9))
+        queued = e.queued
+        e.do({"do": "set", "queue_for": "tournament", "races": 3})       # fixed while it is on
+        self.assertIs(e.queued, queued)
+        self.assertEqual((e.options["queue_for"], e.options["races"]), ("ranked", 9))
+        self.assertIs(type(self.open().queued), Ranked)      # remembered
+        e.do({"do": "set", "queue": False})
+        e.do({"do": "set", "queue_for": "tournament"})
+        e.do({"do": "set", "queue": True})
+        self.assertEqual((type(e.queued), e.queued.limit), (Tournament, 2))
 
     def test_reads_settings_of_the_old_app(self):
         self.settings.parent.mkdir()
         self.settings.write_text('{"on_top": false, "auto": true, "mode": "fast", '
-                                 '"queue": false, "rounds": "2"}')
+                                 '"queue": true, "rounds": "2"}')
         options = self.open().options
         self.assertEqual((options["on_top"], options["auto"], options["mode"], options["rounds"]),
                          (False, True, "fast", 2))
-        for broken in ("", "[1]", '{"rounds": "many", "mode": 3, "think_percent": "x", '
+        self.assertEqual((options["queue"], options["queue_for"]), (True, "tournament"))
+        for broken in ("", "[1]", '{"rounds": "many", "mode": 3, "queue_for": [], "think_percent": "x", '
                        '"finger_percent": null}'):
             self.settings.write_text(broken)
             self.assertEqual(self.open().options, engine.OPTIONS)
@@ -284,7 +301,7 @@ class EngineTest(unittest.TestCase):
     def test_ended_queue_says_why(self):
         e = self.open()
         e.do({"do": "set", "queue": True})
-        e.tournament.end("Finished - played 5 tournaments")
+        e.queued.end("Finished - played 5 tournaments")
         e.update()
         self.assertFalse(self.sent[-1]["options"]["queue"])
         self.assertTrue(self.sent[-1]["note"]["good"])
@@ -299,6 +316,57 @@ class EngineTest(unittest.TestCase):
         emit(True, "Solved", None, "")
         e.events.get()()
         self.assertEqual(e.status, "Stopped")
+
+
+class RankedTest(unittest.TestCase):
+    """The words are as Windows reads them on a real phone."""
+    MENU = ["1357", "Daily puzzle", "Quick game", "Done today", "Play", "2143", "Ranked",
+            "Leagues & ranking \u2022 ELO", "SINGULARITY", "Play", "The Mine", "Tournament", "Play"]
+    LOBBY = ["Menu", "* RANKED", "SINGULARITY", "2143", "Playing on 14x14 \u2022 3*",
+             "LEAGUE REWARDS", "Unlock 14x14", "Find match"]
+    SEARCH = ["Finding an opponent...", "Matching by ELO", "Cancel search"]
+    RESULT = ["You won!", "FASTER THAN YOUR OPPONENT", "YOU", "ASTRO-3", "vs", "2143 2152", "+9",
+              "Level up!", "See more", "Race again", "Back to Ranked"]
+
+    def setUp(self):
+        self.now = 0
+        self.queue = Ranked(2, lambda: self.now)
+
+    def see(self, screen, after=3):
+        """-> the button pressed, if any"""
+        self.now += after
+        self.status, point = self.queue.step([(t, (0, i, 10, i)) for i, t in enumerate(screen)])
+        return point and screen[int(point[1])]
+
+    def test_races_until_the_limit(self):
+        self.assertEqual(self.see(self.MENU), "Ranked")
+        self.assertEqual(self.see(self.LOBBY), "Find match")
+        self.assertIsNone(self.see(self.LOBBY, .5))          # give it time to react
+        for _ in range(20):
+            self.assertIsNone(self.see(self.SEARCH, 10))     # however long it takes
+        self.assertEqual(self.status, "Race 1 of 2 - finding an opponent")
+        self.queue.playing()
+        self.assertEqual(self.see(self.RESULT), "Race again")
+        self.assertEqual(self.see(self.RESULT), "Race again")            # the first press missed
+        self.assertEqual(self.queue.finished, 1)             # but it is still one race
+        self.see(self.SEARCH)
+        self.queue.playing()
+        self.assertIsNone(self.see(self.RESULT))
+        self.assertEqual(self.queue.done, "Finished - played 2 races")
+
+    def test_starting_on_an_old_result(self):
+        self.assertEqual(self.see(self.RESULT), "Race again")
+        self.assertEqual(self.queue.finished, 0)
+
+    def test_unknown_screen(self):
+        self.assertIsNone(self.see(["Something new", "OK"], LOST - 1))
+        self.assertIsNone(self.queue.done)
+        self.see(["Something new", "OK"], 2)
+        self.assertTrue(self.queue.done.startswith("Stopped"))
+
+    def test_never_enters_a_tournament(self):
+        for screen in (["Enter the tournament for 8", "Enter"], ["Another tournament"]):
+            self.assertIsNone(self.see(screen))
 
 
 class ProcessTest(unittest.TestCase):

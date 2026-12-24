@@ -170,7 +170,9 @@ function Sky() {
 }
 
 function Dock({ state: { options, note, finished, running } }) {
-  const { auto, mode, think_percent, finger_percent, queue, rounds, view } = options
+  const { auto, mode, think_percent, finger_percent, queue, queue_for, view } = options
+  const ranked = queue_for === 'ranked'
+  const count = ranked ? 'races' : 'rounds'         // each has its own number to play
   return (
     <section className="dock" aria-label="Playing for you">
       <div className="option">
@@ -188,13 +190,16 @@ function Dock({ state: { options, note, finished, running } }) {
         <Slider name="finger_percent" label="Finger speed" saved={finger_percent} min={50}
           hint={fingerHint} />
       )}
-      <div className="option">
-        <Switch on={queue} change={(on) => set({ queue: on })} label="Auto-queue tournaments"
+      <div className="option queue">
+        <Switch on={queue} change={(on) => set({ queue: on })} label="Auto-queue"
           hint={note ? note.text
-            : queue && running ? `${finished} of ${rounds} played, paying the entry each time`
-              : 'Pays the coin entry each time'}
+            : queue && running ? `${finished} of ${options[count]} played`
+              : ranked ? 'Each race changes your ELO' : 'Pays the entry each time'}
           tone={note && (note.good ? 'good' : 'warn')} />
-        <Rounds value={rounds} locked={queue} />
+        <Choice name="queue_for" label="What to queue for" value={queue_for} disabled={queue}
+          options={[['tournament', 'Tournament'], ['ranked', 'Ranked']]} />
+        <Rounds key={count} name={count} label={ranked ? 'How many races' : 'How many tournaments'}
+          value={options[count]} locked={queue} />
       </div>
     </section>
   )
@@ -237,21 +242,21 @@ function Slider({ name, label, saved, min, hint }) {
   )
 }
 
-function Rounds({ value, locked }) {
+function Rounds({ name, label, value, locked }) {
   const [typing, setTyping] = useState(null)
   const finish = () => {
-    if (/^\d+$/.test(typing ?? '')) set({ rounds: Number(typing) })
+    if (/^\d+$/.test(typing ?? '')) set({ [name]: Number(typing) })
     setTyping(null)
   }
   return (
-    <div className="rounds" role="group" aria-label="How many tournaments">
+    <div className="rounds" role="group" aria-label={label}>
       <button aria-label="One fewer" disabled={locked || value <= 1}
-        onClick={() => set({ rounds: value - 1 })}><Minus size={14} /></button>
+        onClick={() => set({ [name]: value - 1 })}><Minus size={14} /></button>
       <input inputMode="numeric" aria-label="How many" maxLength={2} disabled={locked}
         value={typing ?? value} onChange={(e) => setTyping(e.target.value.replace(/\D/g, ''))}
         onBlur={finish} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
       <button aria-label="One more" disabled={locked || value >= 99}
-        onClick={() => set({ rounds: value + 1 })}><Plus size={14} /></button>
+        onClick={() => set({ [name]: value + 1 })}><Plus size={14} /></button>
     </div>
   )
 }

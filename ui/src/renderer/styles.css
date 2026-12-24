@@ -217,6 +217,8 @@ button:disabled { opacity: 0.45; }
 .option + .option { border-top: 1px solid var(--line); }
 .switch { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; font-weight: 600; }
 .switch small { font-weight: 400; }
+.queue { flex-wrap: wrap; gap: 8px 16px; padding: 8px 0; }
+.queue .switch { flex-basis: 240px; }              /* without room for that, a line of its own */
 .switch small.good { color: var(--good); }
 .switch small.warn { color: var(--star); }
 .switch input, .choice input { position: absolute; opacity: 0; pointer-events: none; }

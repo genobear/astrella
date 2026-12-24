@@ -5,8 +5,8 @@ stdout. Closing stdin ends it, so it can never outlive the window and keep playi
 
 in   {"do": "hello"}                           send everything the window needs to draw itself
      {"do": "start", "address": ""}  {"do": "stop"}
-     {"do": "set", "auto": true}               any of auto, mode, think_percent,
-                                               finger_percent, queue, rounds, on_top, view
+     {"do": "set", "auto": true}               any of auto, mode, think_percent, finger_percent,
+                                               queue, queue_for, rounds, races, on_top, view
      {"do": "pair", "address": "", "code": ""}
 out  {"type": "state", ...}                    see Engine.state
      {"type": "board", "grid", "colours", "stars", "level", "timing", "began"}
@@ -18,13 +18,15 @@ out  {"type": "state", ...}                    see Engine.state
 """
 import json, os, queue, re, sys, threading, time
 
-from tournament import Tournament
+from queues import QUEUES
 from watch import HOME, Phone, loop
 
 SETTINGS = HOME / "settings.json"
 ADDRESS = re.compile(r"\d{1,3}(\.\d{1,3}){3}:\d{2,5}")
 OPTIONS = {"auto": False, "mode": "natural", "think_percent": 100,
-           "finger_percent": 100, "queue": False, "rounds": 5, "on_top": True, "view": "solved", "address": ""}
+           "finger_percent": 100, "queue": False, "queue_for": "tournament", "rounds": 5,
+           "races": 5, "on_top": True, "view": "solved", "address": ""}
+COUNT = {"tournament": "rounds", "ranked": "races"}          # the option with how many to play
 MOST_THINKING = 300                              # percent; the slider ends here too
 FINGER = 50, 300                                 # the same; at the most it does not pause at all
 
@@ -32,6 +34,8 @@ FINGER = 50, 300                                 # the same; at the most it does
 def clean(options):
     """Only the options that exist, with values that make sense."""
     good = {k: bool(options[k]) for k in ("auto", "queue", "on_top") if k in options}
+    if options.get("queue_for") in tuple(QUEUES):
+        good["queue_for"] = options["queue_for"]
     if options.get("mode") in ("fast", "natural"):
         good["mode"] = options["mode"]
     if type(options.get("think_percent")) in (int, float):
@@ -40,8 +44,9 @@ def clean(options):
         good["finger_percent"] = int(min(FINGER[1], max(FINGER[0], options["finger_percent"])))
     if options.get("view") in ("solved", "live"):
         good["view"] = options["view"]
-    if str(options.get("rounds", "")).strip().isdecimal():
-        good["rounds"] = min(99, max(1, int(options["rounds"])))
+    for key in COUNT.values():
+        if str(options.get(key, "")).strip().isdecimal():
+            good[key] = min(99, max(1, int(options[key])))
     if isinstance(options.get("address"), str):
         good["address"] = options["address"].strip()
     return good
@@ -61,9 +66,9 @@ class Engine:
         self.send, self.events = send, queue.Queue()
         self.options = load_settings()
         self.stop = None                         # set while started; ends the watching thread
-        self.auto = self.tournament = None       # read by the watching thread
+        self.auto = self.queued = None           # read by the watching thread
         self.light, self.status = "off", "Stopped"
-        self.note = None                         # how the last tournament queue ended
+        self.note = None                         # how the last queue ended
         self.board = self.marks = self.sent = None
         self.apply()
 
@@ -71,16 +76,18 @@ class Engine:
     def apply(self):
         """Make what the watching thread reads follow the options."""
         self.auto = self.options["mode"] if self.options["auto"] else None
+        kind = self.options["queue_for"]
         if not self.options["queue"]:
-            self.tournament = None
-        elif not self.tournament:
-            self.tournament = Tournament(self.options["rounds"])
+            self.queued = None
+        elif not self.queued:
+            self.queued = QUEUES[kind](self.options[COUNT[kind]])
 
     def set(self, changes):
         changes = clean(changes)
         changes.pop("address", None)             # only remembered once it has worked
         if self.options["queue"] and changes.get("queue", True):
-            changes.pop("rounds", None)          # fixed while the queue is on
+            for key in ("queue_for", *COUNT.values()):
+                changes.pop(key, None)           # fixed while the queue is on
         if changes.get("queue"):                 # it cannot race without solving
             changes["auto"], self.note = True, None
         elif changes.get("auto") is False:
@@ -108,8 +115,8 @@ class Engine:
             self.say("warn", "The address needs its port, like 192.168.1.20:41234")
             return
         self.end()
-        if self.tournament:
-            self.tournament.resume()
+        if self.queued:
+            self.queued.resume()
         self.stop = stop = threading.Event()
         self.say("warn", "Connecting...")
 
@@ -126,7 +133,7 @@ class Engine:
                 problem = str(e)
                 self.events.put(lambda: self.failed(stop, problem))
                 return
-            loop(phone, emit, stop, lambda: self.auto, lambda: self.tournament, seen,
+            loop(phone, emit, stop, lambda: self.auto, lambda: self.queued, seen,
                  lambda: self.options["view"] == "live",
                  lambda: self.options["think_percent"] / 100, self.finger)
         threading.Thread(target=work, daemon=True).start()
@@ -191,7 +198,7 @@ class Engine:
     def state(self):
         return {"type": "state", "running": bool(self.stop), "light": self.light,
                 "status": self.status, "options": self.options, "note": self.note,
-                "finished": self.tournament.finished if self.tournament else 0}
+                "finished": self.queued.finished if self.queued else 0}
 
     def do(self, command):
         what = command.get("do")
@@ -213,8 +220,8 @@ class Engine:
 
     def update(self):
         """After every event: notice a queue that ended by itself, and tell the window."""
-        if self.tournament and self.tournament.done:
-            done = self.tournament.done
+        if self.queued and self.queued.done:
+            done = self.queued.done
             self.set({"queue": False})
             self.note = {"text": done, "good": done.startswith("Fin")}
         state = self.state()
@@ -235,7 +242,7 @@ def main():
     try:
         import words                             # noqa: F401
     except ImportError:
-        pass                                     # only the tournament queue needs it
+        pass                                     # only the queues need it
     out, sys.stdout = sys.stdout.buffer, sys.stderr          # nothing else may print to the window
 
     def send(news):

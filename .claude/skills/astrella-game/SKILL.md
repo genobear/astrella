@@ -44,13 +44,24 @@ Practice games also have Undo, Clear, Hint (3 per puzzle) and New puzzle buttons
 
 - **Daily puzzle**: one puzzle a day. Afterwards the menu shows "Done today" and "View result".
 - **Quick game**: free practice, alone. Tap the pill at the top to choose the size.
-- **Ranked**: a race for ELO, with leagues and a ranking. After a race, "Race Again" starts the
-  next one.
+- **Ranked**: a race for ELO, with leagues and a ranking. See below.
 - **Tournament**: 16 players, with a coin entry. See below.
 - **The Mine**: "Dig for gold", limited to 3 a day. Not explored yet.
 
 A solved board brings up "Solved! ★" with the moves, time, best time, coins and XP, and a Close
 button at the lower left.
+
+## Ranked
+
+- It is free. Each race changes your ELO, which decides your league and the size of the boards:
+  14×14 3★ from 1900 (Singularity, the top league).
+- "Play" on the menu opens the Ranked page, with your ELO, the league rewards and "Find match" at the
+  bottom. That shows "Finding an opponent..." with "Cancel search" for a few seconds, and then the
+  race starts straight away, without a countdown.
+- It is a "blind" race, against the time another player or a bot ("Astro-N") took, with a time limit
+  and no hints.
+- A window over the board then shows who won, both times and the ELO won or lost, with "Race again"
+  (goes straight to finding an opponent) and "Back to Ranked".
 
 ## Tournament
 

@@ -1,7 +1,7 @@
 """Phone side of the Astrella app: pair, connect, capture the screen, spot new boards.
 
 The phone is only ever touched while Auto-solve is on, and then only on the board itself -
-or, while the tournament queue is on, on the buttons tournament.py picks.
+or, while a queue is on, on the buttons queues.py picks.
 The window is in ui/, what it talks to in engine.py, the auto-solving in play.py.
 """
 import gzip, io, os, re, select, shutil, socket, struct, subprocess, threading, time
@@ -392,13 +392,13 @@ def log(mode, move, marks, moves):
         pass
 
 
-def queue_step(tournament, frame, touch):
-    """Press whatever the tournament queue needs on a screen without a board. -> status"""
+def queue_step(queued, frame, touch):
+    """Press whatever the queue needs on a screen without a board. -> status"""
     from words import read_words                 # only this needs the Windows text reader
-    status, point = tournament.step(read_words(frame))
+    status, point = queued.step(read_words(frame))
     if point:
         touch([[point]], [0])
-    if tournament.done and tournament.done.startswith("Stopped"):
+    if queued.done and queued.done.startswith("Stopped"):
         SOLVED.mkdir(parents=True, exist_ok=True)            # keep the screen so it can be taught
         frame.save(SOLVED / f"unknown-{time.strftime('%Y%m%d-%H%M%S')}.png")
     return status
@@ -434,7 +434,7 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda m
     when the picture was asked for), the last only with a board.
 
     auto() says how to play right now: "fast", "natural" or None to only watch.
-    queue() gives the Tournament that is being queued for, or None.
+    queue() gives the Tournament or Ranked from queues.py that is on, or None.
     seen(marks) gets what is in each cell, every time a board has been looked at or auto-solve
     has marked it. live() says whether someone is watching those, so that it has to keep up with
     the phone. thinking() and finger() are for Player."""
@@ -484,15 +484,15 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda m
             emit(True, f"Error: {e}", None, "")
             stop.wait(1)
             continue
-        tournament = queue()
-        if tournament and not tournament.done:
+        queued = queue()
+        if queued and not queued.done:
             if watcher.on_screen:
-                tournament.playing()
+                queued.playing()
             elif watcher.status == "Waiting for a board":
                 try:
-                    emit(True, queue_step(tournament, frame, touch), None, "")
+                    emit(True, queue_step(queued, frame, touch), None, "")
                 except Exception as e:
-                    emit(not isinstance(e, PhoneError), f"Tournament: {e}", None, "")
+                    emit(not isinstance(e, PhoneError), f"{queued.noun}: {e}", None, "")
                 stop.wait(.5)
                 continue
         timing = f"screen {got - t:.2f}s + solve {time.time() - got:.2f}s" if board else ""
@@ -509,8 +509,8 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda m
         if mode and watcher.on_screen and not stop.is_set():
             try:
                 move = play(watcher, marks, player, touch, mode)
-                if tournament and not tournament.done:
-                    tournament.playing()         # thinking is not time lost on an unknown screen
+                if queued and not queued.done:
+                    queued.playing()             # thinking is not time lost on an unknown screen
             except PhoneError as e:
                 emit(False, str(e), None, "")
                 phone.serial = None

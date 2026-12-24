@@ -1,19 +1,21 @@
 # Builds the installer into the project folder. The release workflow gives it a version, which makes
 # Astrella-Setup.exe. Without one it makes Astrella-Dev-Setup.exe: an app of its own, beside the
-# released one, which has the version of the last release and never updates itself.
+# released one, with a red star for its icon, version 0.0.0 and no updates.
 param([string]$Version)
 $ErrorActionPreference = 'Stop'
 $setup = 'Astrella-Setup'
+$icon = 'astrella.ico'
 $options = @()
 if (-not $Version) {
-    $tag = git -C $PSScriptRoot describe --tags --abbrev=0 --match 'v*'
-    $Version = if ($tag) { $tag.TrimStart('v') } else { '0.0.0' }
+    $Version = '0.0.0'
     $setup = 'Astrella-Dev-Setup'
+    $icon = 'astrella-dev.ico'
     # "name" is the folder it is installed in. It must not start with "astrella": an installer closes
     # every program whose path starts with its own folder, so a release would close this one too.
     $options = '-c.extraMetadata.name=dev-astrella', '-c.extraMetadata.productName=Astrella Dev',
         '-c.appId=com.genobear.astrella.dev', "-c.nsis.uninstallDisplayName=Astrella dev_$Version",
-        "-c.nsis.artifactName=$setup-$Version.exe"
+        "-c.nsis.artifactName=$setup-$Version.exe",
+        "-c.win.icon=../src/$icon"
 }
 $src = Join-Path $PSScriptRoot 'src'
 $work = Join-Path $env:TEMP 'astrella-build'
@@ -26,7 +28,7 @@ if ($LASTEXITCODE) { throw 'Tests failed' }
 
 # the engine, a folder that goes inside the app
 & $python -m PyInstaller --noconfirm --onedir --console --log-level WARN --name engine `
-    --icon "$src\astrella.ico" --paths $src `
+    --icon "$src\$icon" --paths $src `
     --distpath "$PSScriptRoot\build" --workpath "$work\build" --specpath $work "$src\engine.py"
 if ($LASTEXITCODE) { throw 'Building the engine failed' }
 

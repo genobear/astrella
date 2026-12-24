@@ -41,9 +41,9 @@ list and how to build and release.
   That installs "Astrella Dev" beside the released app, sharing nothing with it but adb. It is an
   installer because a single portable exe took over 7 seconds to open.
 - Releases update installed copies by themselves (`ui/src/main/updates.js`), as soon as one is
-  published. A build made here has the last release's version with `dev_` before it, and never
-  updates itself. `ui/installer.nsh` is what the installer says and asks when the app is already
-  installed.
+  published. A build made here is always `dev_0.0.0`, has a red star for its icon
+  (`src/astrella-dev.ico`), and never updates itself. `ui/installer.nsh` is what the installer says
+  and asks when the app is already installed.
 - The app keeps everything it writes in `%APPDATA%\Astrella` (`HOME` in `src/watch.py`), or
   `%APPDATA%\Astrella Dev` for a dev build and when run from source: `settings.json`,
   `auto-solve-log.txt`, `solved/` and Electron's own `window/`.

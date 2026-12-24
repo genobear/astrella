@@ -80,7 +80,7 @@ phone, run
 
 `build.ps1` runs the tests and builds the installer, `Astrella-Dev-Setup.exe`, into the project
 folder. It installs **Astrella Dev**, an app of its own beside the released one, so you can keep both.
-It shows the version of the last release as `dev_1.2.0`, does not update itself, and keeps its
+It has a red star for its icon, shows its version as `dev_0.0.0`, does not update itself, and keeps its
 settings, log and saved boards in `%APPDATA%\Astrella Dev`, as does the app when run from source. Only
 press Start in one of the two at a time, or both will tap the phone:
 

@@ -87,7 +87,7 @@ function openWindow() {
     minHeight: 520,
     show: false,
     backgroundColor: '#0e0f22',
-    icon: app.isPackaged ? undefined : join(app.getAppPath(), '..', 'src', 'astrella.ico'),
+    icon: app.isPackaged ? undefined : join(app.getAppPath(), '..', 'src', 'astrella-dev.ico'),
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#0e0f22', symbolColor: '#a6abd8', height: 40 },
     webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: true }

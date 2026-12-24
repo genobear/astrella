@@ -3,7 +3,7 @@
 Everything works from the board as it is on screen right now, one move per frame, so missed
 taps, taps made by the user and marks the game adds by itself all sort themselves out.
 """
-import random
+import math, random
 
 import numpy as np
 
@@ -105,11 +105,11 @@ class Reasoner:
             return ruled_out, CROSS, 0.0
         free -= ruled_out
 
-        # colours with only one way left
+        # rows, columns and colours with just enough empty cells left, and colours with only one way
         need = [(u, self.k - len(u & stars)) for u in units]
         need = [(u & free, left, i < self.n) for i, (u, left) in enumerate(need) if left]
         for cells, left, colour in need:
-            ways = self.ways(cells, left, 1) if colour else None
+            ways = [cells] if len(cells) == left else colour and self.ways(cells, left, 1)
             if ways:
                 return set(ways[0]), STAR, 0.05
         if ruled_out:
@@ -206,6 +206,9 @@ class Reasoner:
 # the most it thinks in a whole game, for boards that need a lot of small steps
 THINK = {1: (1.2, 12), 2: (4, 35), 3: (6, 100)}
 
+# Seconds a finger usually takes from one touch to the next, and how many more to cross the board
+REACH, ACROSS = (.1, .3), .15
+
 
 def weight(hard):
     """How long to think about a step this hard, where 1 is usual: nothing for an obvious one."""
@@ -242,10 +245,12 @@ class Player:
     followed by a pause: one point is a tap, several are a drag. In the game a tap makes an X
     (or clears one), a double tap a star, and a drag a line of X's.
     `wait(seconds)` is true if it was cut short. `thinking()` is how long a natural game thinks
-    when no move is obvious, where 1 is as long as THINK says."""
+    when no move is obvious, where 1 is as long as THINK says. `finger()` is how long the finger
+    takes from one touch to the next, where 1 is as long as REACH says and 0 is no time at all."""
 
-    def __init__(self, touch, wait, thinking=lambda: 1):
-        self.touch, self.wait, self.thinking, self.drags = touch, wait, thinking, True
+    def __init__(self, touch, wait, thinking=lambda: 1, finger=lambda: 1):
+        self.touch, self.wait, self.drags = touch, wait, True
+        self.thinking, self.finger = thinking, finger
         self.new_game(None, None, ())
 
     def new_game(self, grid, k, solution):
@@ -303,8 +308,7 @@ class Player:
             if self.think(plan[0][2], k, not stars and not crosses):
                 return "Solving..."              # stopped or switched while thinking
 
-        slow = .5 + self.thinking() / 2
-        moves, pauses = [[x] for x in sorted(wrong)], [.1] * len(wrong)
+        moves = [[x] for x in sorted(wrong)]
         makes = [EMPTY] * len(wrong)             # what each touch leaves there, or None if unsure
         self.crossed, self.dragged, self.starred = set(), set(), set()
         for cells, kind, _ in plan:
@@ -312,9 +316,6 @@ class Player:
                 self.at = m[-1]
                 double = kind == STAR and self.failed.get(m[0], 0) % 3 != 1
                 moves += [m] * (2 if double else 1)
-                gap = 0 if mode == "fast" else random.uniform(
-                    *((.1 * slow, .35 * slow) if kind == STAR else (.02, .08)))
-                pauses += [0, gap] if double else [gap]
                 makes += [None, STAR] if double else [CROSS if kind == CROSS else None]
                 if len(m) > 1:
                     self.dragged |= set(m)
@@ -322,10 +323,18 @@ class Player:
                 self.starred |= cells
             else:
                 self.crossed |= cells
+        # nothing inside a double tap, and always a little after clearing a wrong mark
+        pauses = [0 if one == two else max(.1 if i < len(wrong) else 0, self.reach(one[-1], two[0]))
+                  for i, (one, two) in enumerate(zip(moves, moves[1:]))] + [0]
         self.moves, self.makes, self.before = moves, makes, marks
         self.touch([[((c + .5) / n, (r + .5) / n) for r, c in m] for m in moves], pauses)
         self.wait(SETTLE)
         return "Solving..."
+
+    def reach(self, here, there):
+        """Seconds to move the finger from one cell to another: a bit longer when it is further."""
+        far = math.dist(here, there) / len(self.grid)
+        return self.finger() * (random.uniform(*REACH) + ACROSS * far)
 
     def think(self, hard, k, opening):
         """Pause before a step: a moment for an obvious one, longer when there is something to work

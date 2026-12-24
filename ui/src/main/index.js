@@ -84,7 +84,7 @@ function openWindow() {
     width: 600,
     height: 820,
     minWidth: 440,
-    minHeight: 520,
+    minHeight: 580,
     show: false,
     backgroundColor: '#0e0f22',
     icon: app.isPackaged ? undefined : join(app.getAppPath(), '..', 'src', 'astrella-dev.ico'),

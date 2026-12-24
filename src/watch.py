@@ -429,14 +429,14 @@ def pieces(moves, pauses):
 
 
 def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda marks: None,
-         live=lambda: False, thinking=lambda: 1):
+         live=lambda: False, thinking=lambda: 1, finger=lambda: 1):
     """Watch until `stop` is set; emit(connected, status, solved board or None, timing).
 
     auto() says how to play right now: "fast", "natural" or None to only watch.
     queue() gives the Tournament that is being queued for, or None.
     seen(marks) gets what is in each cell, every time a board has been looked at or auto-solve
     has marked it. live() says whether someone is watching those, so that it has to keep up with
-    the phone. thinking() is for Player."""
+    the phone. thinking() and finger() are for Player."""
     grab, watcher, shown = phone.grab, Watcher(), Shown(seen)
 
     def wait(seconds):                           # true if ended early, by a switch or by Stop
@@ -454,20 +454,21 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda m
     def touch(moves, pauses, makes=()):          # makes: the cells and mark of each move
         if stop.is_set():                        # it cut a pause short: do not tap after it
             return
-        # The race can end during a long think, and then a button may be where the board was
-        if watcher.on_screen and time.time() - t > 1:
-            taken = time.time()
-            marks = watcher.glance(phone.capture(phone.mode))
-            if marks is None:
-                return
-            shown.read(marks, taken)
-        first = 0
+        first, looked = 0, t
         for some, gaps in pieces(moves, pauses):
             if first and (stop.is_set() or auto() != playing):
                 break
+            # The race can end during a long think or a long move, and then a button may be where
+            # the board was
+            if watcher.on_screen and time.time() - looked > (3 if first else 1):
+                looked = time.time()
+                marks = watcher.glance(phone.capture(phone.mode))
+                if marks is None:
+                    return
+                shown.read(marks, looked)
             phone.touch(some, gaps, lambda i: makes and shown.make(*makes[first + i]))
             first += len(some)
-    player, playing = Player(None, wait, thinking=thinking), None
+    player, playing = Player(None, wait, thinking, finger), None
     while not stop.is_set():
         t = time.time()
         try:
@@ -503,7 +504,7 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda m
         if marks:
             shown.read(marks, t)
         if mode != playing:                      # just switched: start with a clear head
-            player, playing = Player(None, wait, thinking=thinking), mode
+            player, playing = Player(None, wait, thinking, finger), mode
         if mode and watcher.on_screen and not stop.is_set():
             try:
                 move = play(watcher, marks, player, touch, mode)

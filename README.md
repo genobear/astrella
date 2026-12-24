@@ -22,6 +22,7 @@ cover the rules, modes and controls.
 | Auto-solve, Fast | Double taps every star |
 | Auto-solve, Natural | Solves step by step at a person's pace, X's included |
 | Thinking time | With Natural: how long to think when no move is obvious, from 0 to 300% of what is usual for the board, which is more on boards with more stars. Each time is random. Obvious stars go down quickly, one after the other |
+| Finger speed | With Fast and Natural: how quickly the finger gets from one tap to the next, from 50 to 300% of the usual speed. Each time is random, and slightly longer when the next spot is further away. Swiping a line of X's always takes the same time. At 300% it does not pause at all, which is as fast as the phone can go |
 | Auto-queue tournaments | Enters and plays the number of tournaments you set, **paying the coin entry each time** |
 
 Under the board, **Solved** shows the answer and **Live** shows the board as it is on the phone right

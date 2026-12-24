@@ -135,6 +135,85 @@ class ThinkingTest(unittest.TestCase):
         self.assertEqual(self.play(1, cut=True)[2], [])
 
 
+class LastSpacesTest(unittest.TestCase):
+    """A row, column or colour with only as many empty cells as it still needs stars is obvious."""
+
+    def check(self, board, unit):
+        grid = [["ABCDEFGHIJKLMN".index(ch) for ch in row] for row in board.split()]
+        (solution, *_), k = solve_board(grid)
+        mind, solution = play.Reasoner(grid, k, solution), set(solution)
+        mind.obvious = []                        # only this rule may find them
+        for cells in getattr(mind, unit):
+            for placed in range(k):
+                stars = set(sorted(cells & solution)[:placed])
+                crosses = cells - solution
+                for star in stars:               # already crossed out, so only the rule is left
+                    crosses |= mind.near[star]
+                found, kind, hard = mind.next(stars, crosses)
+                with self.subTest(unit=unit, cells=min(cells), placed=placed):
+                    self.assertEqual(kind, play.STAR)
+                    self.assertLessEqual(hard, play.OBVIOUS)
+                    self.assertTrue(found <= solution - stars)
+
+    def test_all(self):
+        for board in ONE_STAR, THREE_STAR:
+            for unit in "rows", "cols", "regions":
+                self.check(board, unit)
+
+
+class FingerTest(unittest.TestCase):
+    """The pauses between touches."""
+
+    def setUp(self):
+        play.random.seed(1)
+        self.grid = [["ABCDEFGHIJKLMN".index(ch) for ch in row] for row in THREE_STAR.split()]
+        self.solution = solve_board(self.grid)[0][0]
+
+    def player(self, finger):
+        self.sent = []
+        player = play.Player(lambda *sent: self.sent.append(sent), lambda _: False,
+                             finger=lambda: finger)
+        player.new_game(self.grid, 3, self.solution)
+        return player
+
+    def step(self, mode, finger, plan=None):
+        """-> the cells of each touch, and the pause after each"""
+        player = self.player(finger)
+        if plan:
+            player.usual = 0                     # or it would play the whole game to find out
+            player.mind.plan = lambda *_: plan
+        player.step(self.grid, 3, self.solution, [[0] * 14 for _ in self.grid], mode)
+        return player.moves, self.sent[0][1]
+
+    def test_single_xs_take_as_long_as_stars(self):
+        rest = sorted({(r, c) for r in range(14) for c in range(14)} - set(self.solution))
+        apart = {x for x in rest if x[0] % 3 == 0 and x[1] % 3 == 0}
+        moves, pauses = self.step("natural", 1, [(apart, play.CROSS, 0)])
+        self.assertEqual({len(m) for m in moves}, {1})
+        self.assertGreaterEqual(min(pauses[:-1]), play.REACH[0])
+        self.assertGreater(len(set(pauses)), len(pauses) // 2)               # random
+
+    def test_fast_follows_it_too(self):
+        total = {finger: sum(self.step("fast", finger)[1]) for finger in (0, 1, 2)}
+        self.assertEqual(total[0], 0)
+        self.assertTrue(1.7 < total[2] / total[1] < 2.3)
+        moves, pauses = self.step("fast", 1)
+        for one, two, pause in zip(moves, moves[1:], pauses):
+            self.assertEqual(pause == 0, one == two)         # never inside a double tap
+
+    def test_further_takes_slightly_longer(self):
+        player = self.player(1)
+        mean = lambda there: sum(player.reach((0, 0), there) for _ in range(2000)) / 2000
+        near, far = mean((0, 1)), mean((13, 13))
+        self.assertTrue(1.3 * near < far < 2.5 * near)
+
+    def test_only_straight_lines_are_swiped(self):
+        diagonal = {(i, i) for i in range(5)}
+        self.assertEqual({len(s) for s in play.strokes(diagonal, None, True)}, {1})
+        line = {(2, c) for c in range(5)}
+        self.assertEqual(len(play.strokes(line, None, True)), 1)
+
+
 class EngineTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -165,7 +244,8 @@ class EngineTest(unittest.TestCase):
     def test_remembers_options(self):
         e = self.open()
         self.assertEqual((e.auto, e.tournament), (None, None))
-        e.do({"do": "set", "on_top": False, "mode": "fast", "rounds": 7, "think_percent": 140})
+        e.do({"do": "set", "on_top": False, "mode": "fast", "rounds": 7, "think_percent": 140,
+              "finger_percent": 200})
         e.do({"do": "set", "queue": True})       # turns auto-solve on too
 
         e = self.open()
@@ -174,6 +254,11 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(e.options["think_percent"], 140)
         e.do({"do": "set", "think_percent": 999})
         self.assertEqual(e.options["think_percent"], engine.MOST_THINKING)
+        self.assertEqual(e.finger(), .5)
+        e.do({"do": "set", "finger_percent": 999})
+        self.assertEqual(e.finger(), 0)
+        e.do({"do": "set", "finger_percent": 0})
+        self.assertEqual(e.finger(), 2)
         self.assertIsNone(e.stop)
         self.phone.assert_not_called()
 
@@ -191,7 +276,8 @@ class EngineTest(unittest.TestCase):
         options = self.open().options
         self.assertEqual((options["on_top"], options["auto"], options["mode"], options["rounds"]),
                          (False, True, "fast", 2))
-        for broken in ("", "[1]", '{"rounds": "many", "mode": 3, "think_percent": "x"}'):
+        for broken in ("", "[1]", '{"rounds": "many", "mode": 3, "think_percent": "x", '
+                       '"finger_percent": null}'):
             self.settings.write_text(broken)
             self.assertEqual(self.open().options, engine.OPTIONS)
 
@@ -265,8 +351,8 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(self.taps(), before)
 
     def test_live_board_follows_the_phone(self):
-        """Fast places every star in one long move, and each has to show as it is placed."""
-        self.tell(do="set", auto=True, mode="fast", view="live")
+        """At full speed every star is in one long move, and each has to show as it is placed."""
+        self.tell(do="set", auto=True, mode="fast", view="live", finger_percent=300)
         self.tell(do="start")
         board = self.until(lambda n: n["type"] == "board")
         stars = lambda n: {(r, c) for r, row in enumerate(n.get("marks", ()))
@@ -434,6 +520,24 @@ class StopTest(unittest.TestCase):
                     mock.patch.object(watch, "Watcher", return_value=watcher):
                 watch.loop(phone, mock.Mock(), stop, lambda: "natural")
             self.assertEqual(phone.touch.called, still_there)
+
+    def test_no_tap_if_the_board_went_during_a_long_move(self):
+        now, stop, phone = [0], threading.Event(), mock.Mock()
+
+        def tapped(moves, pauses, _):
+            now[0] += sum(pauses)
+
+        def play(watcher, marks, player, touch, mode):
+            touch([[(1, 1)]] * 20, [1] * 20)
+            stop.set()
+        phone.touch.side_effect = tapped
+        watcher = pretend_watcher()
+        watcher.glance.return_value = None
+        with mock.patch.object(watch.time, "time", lambda: now[0]), \
+                mock.patch.object(watch, "play", play), \
+                mock.patch.object(watch, "Watcher", return_value=watcher):
+            watch.loop(phone, mock.Mock(), stop, lambda: "fast")
+        self.assertEqual(phone.touch.call_count, 4)          # looks again once 3 seconds are over
 
     def test_thinking_is_not_time_lost_in_the_queue(self):
         now, stop = [0], threading.Event()

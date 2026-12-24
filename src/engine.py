@@ -5,8 +5,8 @@ stdout. Closing stdin ends it, so it can never outlive the window and keep playi
 
 in   {"do": "hello"}                           send everything the window needs to draw itself
      {"do": "start", "address": ""}  {"do": "stop"}
-     {"do": "set", "auto": true}               any of auto, mode, think_percent, queue,
-                                               rounds, on_top, view
+     {"do": "set", "auto": true}               any of auto, mode, think_percent,
+                                               finger_percent, queue, rounds, on_top, view
      {"do": "pair", "address": "", "code": ""}
 out  {"type": "state", ...}                    see Engine.state
      {"type": "board", "grid", "colours", "stars", "level", "timing"}
@@ -22,9 +22,10 @@ from watch import HOME, Phone, loop
 
 SETTINGS = HOME / "settings.json"
 ADDRESS = re.compile(r"\d{1,3}(\.\d{1,3}){3}:\d{2,5}")
-OPTIONS = {"auto": False, "mode": "natural", "think_percent": 100, "queue": False,
-           "rounds": 5, "on_top": True, "view": "solved", "address": ""}
+OPTIONS = {"auto": False, "mode": "natural", "think_percent": 100,
+           "finger_percent": 100, "queue": False, "rounds": 5, "on_top": True, "view": "solved", "address": ""}
 MOST_THINKING = 300                              # percent; the slider ends here too
+FINGER = 50, 300                                 # the same; at the most it does not pause at all
 
 
 def clean(options):
@@ -34,6 +35,8 @@ def clean(options):
         good["mode"] = options["mode"]
     if type(options.get("think_percent")) in (int, float):
         good["think_percent"] = int(min(MOST_THINKING, max(0, options["think_percent"])))
+    if type(options.get("finger_percent")) in (int, float):
+        good["finger_percent"] = int(min(FINGER[1], max(FINGER[0], options["finger_percent"])))
     if options.get("view") in ("solved", "live"):
         good["view"] = options["view"]
     if str(options.get("rounds", "")).strip().isdecimal():
@@ -124,8 +127,13 @@ class Engine:
                 return
             loop(phone, emit, stop, lambda: self.auto, lambda: self.tournament, seen,
                  lambda: self.options["view"] == "live",
-                 lambda: self.options["think_percent"] / 100)
+                 lambda: self.options["think_percent"] / 100, self.finger)
         threading.Thread(target=work, daemon=True).start()
+
+    def finger(self):
+        """How long the finger takes between touches, where 1 is usual."""
+        speed = self.options["finger_percent"]
+        return 0 if speed >= FINGER[1] else 100 / speed
 
     def failed(self, stop, problem):
         if self.stop is stop:

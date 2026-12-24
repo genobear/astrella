@@ -1,0 +1,377 @@
+"""Phone side of the Astrella app: pair, connect, capture the screen, spot new boards.
+
+The phone is only ever touched while Auto-solve is on, and then only on the board itself -
+or, while the tournament queue is on, on the buttons tournament.py picks.
+The window is in app.py, the auto-solving in play.py.
+"""
+import gzip, io, os, select, shutil, socket, struct, subprocess, sys, time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from play import STUCK, Player, read_marks
+from solve import read_board, render, solve_board
+
+WIDTH = 864                      # phone frames are scaled to this before reading
+HOME = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
+        else Path(__file__).resolve().parents[1])
+SOLVED = HOME / "solved"
+LOG = HOME / "auto-solve-log.txt"
+CAPTURE = {                      # fastest first; the first one the phone supports is used
+    "gzip": "screencap | gzip -1",
+    "png": "screencap -p",
+    "raw": "screencap",
+}
+NO_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+class PhoneError(Exception):
+    pass
+
+
+# ------------------------------------------------------------------ phone ----
+def find_adb():
+    found = shutil.which("adb")
+    if found:
+        return found
+    base = Path(os.environ.get("LOCALAPPDATA", ""))
+    for pattern in ("Microsoft/WinGet/Packages/Google.PlatformTools*/platform-tools/adb.exe",
+                    "Android/Sdk/platform-tools/adb.exe"):
+        for path in base.glob(pattern):
+            return str(path)
+    raise PhoneError("adb is not installed - run: winget install Google.PlatformTools")
+
+
+def decode(mode, data):
+    """Bytes from the phone -> RGB image."""
+    if mode == "png":
+        return Image.open(io.BytesIO(data)).convert("RGB")
+    if mode == "gzip":
+        data = gzip.decompress(data)
+    w, h, fmt = (int(v) for v in np.frombuffer(data[:12], "<u4"))
+    header = len(data) - w * h * 4               # 12 bytes, or 16 on Android 9+
+    if fmt not in (1, 2) or header not in (12, 16):
+        raise ValueError("unknown screencap format")
+    return Image.frombytes("RGBA", (w, h), data[header:]).convert("RGB")
+
+
+def dns_name(data, at):
+    """A name in a DNS packet -> (name, position after it)."""
+    parts, after = [], None
+    for _ in range(64):                          # a broken packet must not loop for ever
+        size = data[at]
+        if size >= 192:                          # pointer to a name earlier in the packet
+            after = after or at + 2
+            at = (size & 63) << 8 | data[at + 1]
+        elif size:
+            parts.append(data[at + 1:at + 1 + size].decode(errors="replace"))
+            at += 1 + size
+        else:
+            return ".".join(parts), after or at + 1
+    raise ValueError("bad name")
+
+
+def adb_ports(data):
+    """Ports of the wireless-debugging services announced in one mDNS packet."""
+    _, _, questions, *counts = struct.unpack(">6H", data[:12])
+    at, ports = 12, []
+    for _ in range(questions):
+        at = dns_name(data, at)[1] + 4
+    for _ in range(sum(counts)):
+        name, at = dns_name(data, at)
+        kind, _, _, size = struct.unpack(">HHIH", data[at:at + 10])
+        at += 10
+        if kind == 33 and "_adb-tls-connect" in name:        # SRV: priority, weight, port
+            ports.append(struct.unpack(">3H", data[at:at + 6])[2])
+        at += size
+    return ports
+
+
+def discover(seconds=1.5):
+    """Addresses of phones with wireless debugging on.
+
+    adb's own search can miss a phone when the PC has VPN or virtual network adapters, so
+    this asks on every adapter and has the phone answer straight back."""
+    question = (struct.pack(">6H", 0, 0, 1, 0, 0, 0)
+                + b"\x10_adb-tls-connect\x04_tcp\x05local\0" + struct.pack(">HH", 12, 0x8001))
+    try:
+        adapters = {i[4][0] for i in socket.getaddrinfo(socket.gethostname(), None,
+                                                        socket.AF_INET)}
+    except OSError:
+        return []
+    asked, found = [], []
+    try:
+        for ip in adapters:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            asked.append(s)
+            try:
+                s.bind((ip, 0))
+                s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(ip))
+                s.sendto(question, ("224.0.0.251", 5353))
+            except OSError:                      # adapter that is off
+                asked.remove(s)
+                s.close()
+        end = time.time() + seconds
+        while asked and not found and time.time() < end:
+            for s in select.select(asked, [], [], max(0, end - time.time()))[0]:
+                try:
+                    data, (ip, _) = s.recvfrom(9000)
+                    found += [f"{ip}:{port}" for port in adb_ports(data)]
+                except (OSError, ValueError, IndexError, struct.error):
+                    pass
+    finally:
+        for s in asked:
+            s.close()
+    return list(dict.fromkeys(found))
+
+
+class Phone:
+    def __init__(self, address=""):
+        self.adb, self.address, self.serial, self.mode = find_adb(), address, None, None
+        # started on its own so the background server does not hold on to our pipes
+        subprocess.run([self.adb, "start-server"], stdin=subprocess.DEVNULL, timeout=30,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       creationflags=NO_CONSOLE)
+
+    def call(self, *args, timeout=15):
+        try:
+            return subprocess.run([self.adb, *args], capture_output=True, timeout=timeout,
+                                  stdin=subprocess.DEVNULL, creationflags=NO_CONSOLE)
+        except subprocess.TimeoutExpired:
+            raise PhoneError("Phone stopped answering")
+
+    def text(self, *args):
+        return self.call(*args).stdout.decode(errors="replace")
+
+    def ready(self):
+        lines = [l.split("\t") for l in self.text("devices").splitlines()[1:] if "\t" in l]
+        if any(state.strip() == "unauthorized" for _, state in lines):
+            raise PhoneError("Unlock the phone and allow debugging from this PC")
+        return [serial for serial, state in lines if state.strip() == "device"]
+
+    def pair(self, address, code):
+        res = self.call("pair", address, code, timeout=30)
+        said = (res.stdout + res.stderr).decode(errors="replace").strip()
+        if "Successfully paired" not in said:
+            raise PhoneError("Pairing failed - check the address and code, and keep the "
+                             "phone's pairing popup open")
+
+    def try_address(self, address):
+        try:
+            self.call("connect", address, timeout=6)
+        except PhoneError:
+            pass                                 # ready() decides whether it worked
+
+    def connect(self):
+        self.serial = None
+        serials = self.ready()
+        if self.address and self.address not in serials:
+            self.try_address(self.address)
+            serials = self.ready()
+        if not serials:
+            found = discover() or [line.split()[-1]
+                                   for line in self.text("mdns", "services").splitlines()
+                                   if "_adb-tls-connect" in line]
+            for address in found:
+                self.try_address(address)
+            serials = self.ready()
+        if not serials:
+            raise PhoneError("No phone found - is Wireless debugging on?")
+        self.serial = self.address if self.address in serials else serials[0]
+        self.pick_mode()
+
+    def capture(self, mode):
+        res = self.call("-s", self.serial, "exec-out", CAPTURE[mode])
+        try:
+            return decode(mode, res.stdout)
+        except Exception:
+            raise PhoneError("Lost the phone's screen")
+
+    def touch(self, moves, pauses):
+        """Tap (one point) or drag (several points) in screen pixels, each with a pause after."""
+        steps = []
+        for points, pause in zip(moves, pauses):
+            points = [f"{round(x)} {round(y)}" for x, y in points]
+            if len(points) == 1:
+                steps.append(f"input tap {points[0]}")
+            else:
+                # drags are always straight lines; no need to hold first
+                steps.append(f"input swipe {points[0]} {points[-1]} {60 + 45 * len(points)}")
+            if pause:
+                steps.append(f"sleep {pause:.2f}")
+        res = self.call("-s", self.serial, "shell", "; ".join(steps), timeout=40)
+        said = (res.stdout + res.stderr).decode(errors="replace")
+        if "SecurityException" in said:
+            raise PhoneError("The phone blocks taps from a PC - in Developer options, turn on "
+                             "'USB debugging (Security settings)'")
+        if res.returncode:
+            raise PhoneError("Lost the phone while tapping")
+
+    def pick_mode(self):
+        for self.mode in CAPTURE:
+            try:
+                self.capture(self.mode)
+                return
+            except PhoneError:
+                pass
+        raise PhoneError("Connected, but the screen could not be read")
+
+    def grab(self):
+        if not self.serial:
+            self.connect()
+        try:
+            return self.capture(self.mode)
+        except PhoneError:
+            self.serial = None                   # reconnect on the next frame
+            raise
+
+
+# --------------------------------------------------------------- watching ----
+class Watcher:
+    """Feed it frames; it returns a solved board the first time each one is seen."""
+
+    def __init__(self):
+        self.last, self.misses, self.status = None, 0, ""
+        self.on_screen, self.answer = None, None  # what play() needs while a board is showing
+
+    def look(self, frame):
+        self.on_screen = None
+        a = np.asarray(frame.resize((WIDTH, round(frame.height * WIDTH / frame.width)),
+                                    Image.BILINEAR))
+        if a.max() < 8:
+            self.status = "Phone screen is off (or the app blocks capture)"
+            return None
+        try:
+            grid, colours, box = read_board(a)
+        except SystemExit as e:
+            if "could not find" in str(e):
+                self.misses, self.status = 0, "Waiting for a board"
+            else:
+                self.missed(frame)
+            return None
+        if grid == self.last:
+            self.on_screen = (a, grid, colours, box, frame.width / WIDTH)
+            self.misses, self.status = 0, "Solved - waiting for the next board"
+            return None
+        try:
+            sols, k = solve_board(grid, budget=5)
+        except SystemExit:
+            sols = []
+        if len(sols) != 1:                       # half-drawn or misread: try the next frame
+            self.missed(frame)
+            return None
+        self.last, self.misses, self.answer = grid, 0, (k, sols[0])
+        self.on_screen = (a, grid, colours, box, frame.width / WIDTH)
+        n = len(grid)
+        self.status = f"{n}x{n} {k}-star solved"
+        return render(grid, colours, sols[0])
+
+    def missed(self, frame):
+        self.misses += 1
+        self.status = "Board on screen, but not readable yet"
+        if self.misses == 5:                     # keep one example so the reader can be fixed
+            SOLVED.mkdir(exist_ok=True)
+            path = SOLVED / f"unread-{time.strftime('%Y%m%d-%H%M%S')}.png"
+            frame.save(path)
+
+
+def play(watcher, player, touch, mode):
+    """One auto-solve move on the board in the last frame. -> status or None if finished."""
+    a, grid, colours, (x0, y0, x1, y1), scale = watcher.on_screen
+    marks = read_marks(a[y0:y1, x0:x1], grid, colours)
+    player.touch = lambda moves, pauses: touch(
+        [[((x0 + x * (x1 - x0)) * scale, (y0 + y * (y1 - y0)) * scale) for x, y in m]
+         for m in moves], pauses)
+    before = player.before
+    move = player.step(grid, *watcher.answer, marks, mode)
+    if (move and player.moves) or (not move and before is not None):
+        if not move:
+            player.before = None                 # log the finished board only once
+        log(mode, move or "Finished", marks, player.moves if move else [])
+    return move
+
+
+def log(mode, move, marks, moves):
+    """Append to the move log: the board as it was seen, then what was done to it."""
+    try:
+        fresh = LOG.exists() and LOG.stat().st_size > 2_000_000
+        with open(LOG, "w" if fresh else "a", encoding="utf-8") as f:
+            seen = "/".join("".join(".x*"[m] for m in row) for row in marks)
+            done = " ".join("-".join(f"{r + 1},{c + 1}" for r, c in m) for m in moves)
+            f.write(f"{time.strftime('%H:%M:%S')}.{int(time.time() * 10) % 10} {mode} {move} "
+                    f"| {seen} | {done}\n")
+    except OSError:
+        pass
+
+
+def queue_step(tournament, frame, touch):
+    """Press whatever the tournament queue needs on a screen without a board. -> status"""
+    from words import read_words                 # only this needs the Windows text reader
+    status, point = tournament.step(read_words(frame))
+    if point:
+        touch([[point]], [0])
+    if tournament.done and tournament.done.startswith("Stopped"):
+        SOLVED.mkdir(exist_ok=True)              # keep the screen so it can be taught
+        frame.save(SOLVED / f"unknown-{time.strftime('%Y%m%d-%H%M%S')}.png")
+    return status
+
+
+def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None):
+    """Watch until `stop` is set; emit(connected, status, solved image or None, timing).
+
+    auto() says how to play right now: "fast", "natural" or None to only watch.
+    queue() gives the Tournament that is being queued for, or None."""
+    grab, watcher = phone.grab, Watcher()
+
+    def wait(seconds):                           # ends early if auto-solve is switched
+        mode, end = auto(), time.time() + seconds
+        while time.time() < end and auto() == mode and not stop.wait(.05):
+            pass
+    player, playing = Player(None, wait), None
+    while not stop.is_set():
+        t = time.time()
+        try:
+            frame = grab()
+            got = time.time()
+            image = watcher.look(frame)
+        except PhoneError as e:
+            emit(False, str(e), None, "")
+            stop.wait(2)
+            continue
+        except Exception as e:                   # one bad frame must not end the watch
+            emit(True, f"Error: {e}", None, "")
+            stop.wait(1)
+            continue
+        tournament = queue()
+        if tournament and not tournament.done:
+            if watcher.on_screen:
+                tournament.playing()
+            elif watcher.status == "Waiting for a board":
+                try:
+                    emit(True, queue_step(tournament, frame, phone.touch), None, "")
+                except Exception as e:
+                    emit(not isinstance(e, PhoneError), f"Tournament: {e}", None, "")
+                stop.wait(.5)
+                continue
+        timing = f"screen {got - t:.2f}s + solve {time.time() - got:.2f}s" if image else ""
+        mode = auto()
+        if image or not (mode and watcher.on_screen):
+            emit(True, watcher.status, image, timing)
+        if mode != playing:                      # just switched: start with a clear head
+            player, playing = Player(None, wait), mode
+        if mode and watcher.on_screen and not stop.is_set():
+            try:
+                move = play(watcher, player, phone.touch, mode)
+            except PhoneError as e:
+                emit(False, str(e), None, "")
+                phone.serial = None
+                stop.wait(2)
+                continue
+            if move:
+                emit(True, move, None, "")
+                if player.stuck <= STUCK:
+                    continue
+            else:
+                emit(True, watcher.status, None, "")
+        stop.wait(0.5 if watcher.status.startswith("Solved") else 0.05)

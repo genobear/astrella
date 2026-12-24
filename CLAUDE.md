@@ -1,0 +1,44 @@
+# Astrella
+
+A screenshot of a game board means: solve it now, the user is against the clock.
+Run this from the project folder, send the PNG it prints with SendUserFile (display "render"),
+reply in one line (e.g. "14x14 3★ solved"). Do not view the screenshot first and do not make a
+task list.
+
+```bash
+python src/solve.py "<screenshot path>"
+```
+
+It takes about half a second, and several paths can be passed at once.
+
+## If it errors or says NOT unique
+
+A real board has exactly one solution, so either message means the board was misread.
+Fix it in this order, cheapest first:
+
+1. Wrong size or colour count: rerun with `--size N --stars K`, taken from the header pill.
+2. Still wrong (new theme, popup over the board, cropped shot): look at the image, type the
+   region letters into a text file, one row per line, and run
+   `python src/solve.py board.txt --stars K`. It draws its own board with the stars on it.
+
+After the answer is sent, fix the reader in `src/solve.py` so it does not fail again. Board
+detection is in `find_board`, size in `grid_size`, regions in `read_borders` (dark lines, with
+`read_regions` colour matching as the fallback).
+
+## Working on the app
+
+The game's rules, modes and controls are in the `astrella-game` skill. `README.md` has the file
+list and how to build and release.
+
+- `Astrella.exe` holds its own copy of the code: after changing `src/`, close the app and run
+  `powershell -ExecutionPolicy Bypass -File build.ps1`.
+- `auto-solve-log.txt` has every auto-solve move: the board as seen (`.x*`), then the cells
+  touched, as row,column.
+- Boards the app could not read are saved as `solved/unread-*.png`; use them to fix the reader.
+- The app looks for the phone itself (`discover` in `src/watch.py`), because adb's own search
+  misses it on PCs with VPN or virtual network adapters. Wireless debugging changes its port each
+  time it is switched on.
+- The tournament queue reads the buttons with Windows' own text reader. A screen it does not know
+  stops it and is saved as `solved/unknown-*.png`; teach it in `Tournament.step`. The user allows
+  it to pay the coin entry every time. Ranked is left out on purpose: those are real players on a
+  shared ladder.

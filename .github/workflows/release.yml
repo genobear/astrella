@@ -1,0 +1,60 @@
+# Run by hand: Actions > Release > Run workflow. Nothing is released on a push.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version number, like 1.2.0
+        required: true
+      notes:
+        description: Release notes (the list of changes is added below them)
+        required: false
+      draft:
+        description: Save as a draft, to edit the notes before publishing
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      NOTES: ${{ inputs.notes }}
+      DRAFT: ${{ inputs.draft }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the version
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version must look like 1.2.0"
+            exit 1
+          fi
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "::error::v$VERSION already exists"
+            exit 1
+          fi
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Test and build
+        shell: pwsh
+        run: ./build.ps1 -Out dist
+
+      - name: Create the release
+        run: |
+          mv dist/Astrella.exe "dist/Astrella-$VERSION.exe"
+          options=(--title "Astrella $VERSION" --target "$GITHUB_SHA" --generate-notes)
+          if [[ -n "$NOTES" ]]; then options+=(--notes "$NOTES"); fi
+          if [[ "$DRAFT" == "true" ]]; then options+=(--draft); fi
+          gh release create "v$VERSION" "dist/Astrella-$VERSION.exe" "${options[@]}"

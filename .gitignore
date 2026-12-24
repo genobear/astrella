@@ -1,0 +1,13 @@
+# Built app
+*.exe
+build/
+dist/
+
+# Written by the app while it runs
+astrella-settings.json
+auto-solve-log.txt
+solved/
+
+__pycache__/
+.venv/
+.claude/settings.local.json

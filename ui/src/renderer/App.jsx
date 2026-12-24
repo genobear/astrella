@@ -1,7 +1,8 @@
-import { ArrowLeft, Minus, Pin, Play, Plus, Smartphone, Square } from 'lucide-react'
+import { ArrowLeft, Minus, Pin, Play, Plus, Settings as Cog, Smartphone, Square } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import Board, { STAR } from './Board.jsx'
 import Pairing from './Pairing.jsx'
+import Settings from './Settings.jsx'
 
 const { tell, listen } = window.engine
 const NOTHING = []                                   // no marks read yet
@@ -14,7 +15,7 @@ export default function App() {
   const [crash, setCrash] = useState(null)
   const [versions, setVersions] = useState(null)     // see main/updates.js
   const [paired, setPaired] = useState(null)         // how the last pairing went
-  const [phoneOpen, setPhoneOpen] = useState(false)
+  const [page, setPage] = useState(null)             // 'phone' or 'settings', in place of the board
   const [address, setAddress] = useState(null)       // null until typed in: use the saved one
 
   useEffect(() => {
@@ -32,7 +33,7 @@ export default function App() {
         setState((old) => old && { ...old, running: false })
       } else if (news.type === 'paired') {
         setPaired(news)
-        if (!news.problem) setPhoneOpen(false)
+        if (!news.problem) setPage((old) => old === 'phone' ? null : old)
       }
     })
     tell({ do: 'hello' })
@@ -41,6 +42,10 @@ export default function App() {
 
   const live = state?.options.view === 'live'        // the board as it is on the phone right now
   const typed = address ?? state?.options.address ?? ''
+  const open = (next) => {
+    setPage(next)
+    setPaired(null)
+  }
   const start = () => tell({ do: 'start', address: typed })
 
   return (
@@ -48,12 +53,18 @@ export default function App() {
       <header className="titlebar">
         <h1>Astrella {versions?.current !== '0.0.0' && versions?.current}</h1>
         {versions?.next && <Update {...versions} running={state?.running} />}
-        {state && (
-          <button className="icon" aria-pressed={state.options.on_top} title="Keep on top"
-            aria-label="Keep on top" onClick={() => set({ on_top: !state.options.on_top })}>
-            <Pin size={15} />
+        <div className="tools">
+          {state && (
+            <button className="icon" aria-pressed={state.options.on_top} title="Keep on top"
+              aria-label="Keep on top" onClick={() => set({ on_top: !state.options.on_top })}>
+              <Pin size={15} />
+            </button>
+          )}
+          <button className="icon" aria-expanded={page === 'settings'} title="Settings"
+            aria-label="Settings" onClick={() => open(page === 'settings' ? null : 'settings')}>
+            <Cog size={15} />
           </button>
-        )}
+        </div>
       </header>
 
       {crash ? (
@@ -66,10 +77,9 @@ export default function App() {
         <section className="status">
           <span className={`light ${state?.light ?? 'off'}`} />
           <p role="status">{state?.status ?? 'Opening...'}</p>
-          <button className="quiet" aria-expanded={phoneOpen} disabled={!state}
-            onClick={() => { setPhoneOpen(!phoneOpen); setPaired(null) }}>
-            {phoneOpen ? <ArrowLeft size={16} /> : <Smartphone size={16} />}
-            {phoneOpen ? 'Back' : 'Phone'}
+          <button className="quiet" disabled={!state} onClick={() => open(page ? null : 'phone')}>
+            {page ? <ArrowLeft size={16} /> : <Smartphone size={16} />}
+            {page ? 'Back' : 'Phone'}
           </button>
           {state?.running
             ? <button className="stop" onClick={() => tell({ do: 'stop' })}>
@@ -81,7 +91,8 @@ export default function App() {
         </section>
       )}
 
-      {phoneOpen
+      {page === 'settings' ? <Settings versions={versions} running={state?.running} />
+        : page === 'phone'
         ? <Pairing result={paired} forget={() => setPaired(null)} address={typed}
             setAddress={setAddress} start={start} />
         : <main className="stage">
@@ -101,7 +112,7 @@ export default function App() {
             )}
           </main>}
 
-      {state && !phoneOpen && <Dock state={state} />}
+      {state && !page && <Dock state={state} />}
     </div>
   )
 }

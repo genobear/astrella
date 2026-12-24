@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { install, versions, watchForUpdates } from './updates.js'
+import { check, install, versions, watchForUpdates } from './updates.js'
 
 const HOME = join(process.env.APPDATA || app.getPath('appData'), 'Astrella')
 app.setPath('userData', join(HOME, 'window'))        // Electron's own files, apart from ours
@@ -67,6 +67,7 @@ function updateFailed() {
 
 function tell(command) {
   if (command.do === 'update') return update()
+  if (command.do === 'check') return check()
   if (command.do === 'hello') {
     show(versions)
     if (!engine) startEngine()

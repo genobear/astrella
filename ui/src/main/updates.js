@@ -1,27 +1,41 @@
 // New versions, from the latest published release on GitHub. They download by themselves, and
-// install when the app closes or when the window asks for it, never in the middle of a game.
+// install when the app closes or when the player asks for it, never in the middle of a game unasked.
 import { app } from 'electron'
 import updater from 'electron-updater'
 
 const EVERY = 4 * 60 * 60 * 1000
 
-/** What the window shows: this version, and the new one while there is one. */
-export const versions = { type: 'versions', current: app.getVersion(), next: null, ready: false }
+/** What the window shows: this version, the new one while there is one, and how the last look for
+ *  one went: 'checking', 'latest', 'failed', or 'never' for a build that does not update. */
+export const versions = {
+  type: 'versions', current: app.getVersion(), next: null, ready: false, check: 'never', checked: null
+}
+
+/** Looks for a new version now. Does nothing in a build that does not update. */
+export let check = () => {}
 
 /** Calls `changed` when `versions` has, and `failed` if the installer could not be started. */
 export function watchForUpdates(changed, failed) {
   // 0.0.0 was built from source: a release would undo the changes being tried
   if (!app.isPackaged || versions.current === '0.0.0') return
+  versions.check = 'checking'
   const { autoUpdater } = updater
-  const found = (next, ready) => { Object.assign(versions, { next, ready }); changed() }
-  autoUpdater.on('update-available', ({ version }) => found(version, false))
-  autoUpdater.on('update-downloaded', ({ version }) => { clearInterval(timer); found(version, true) })
+  const say = (news) => { Object.assign(versions, news); changed() }
+  autoUpdater.on('checking-for-update', () => say({ check: 'checking' }))
+  autoUpdater.on('update-not-available', () => say({ next: null, check: 'latest', checked: Date.now() }))
+  autoUpdater.on('update-available', ({ version }) => say({ next: version, ready: false }))
+  autoUpdater.on('update-downloaded', ({ version }) => {
+    clearInterval(timer)
+    say({ next: version, ready: true })
+  })
   autoUpdater.on('error', (e) => {                   // offline, mostly: the next check may work
     console.error('Update:', e.message)
     if (versions.ready) failed()
-    else if (versions.next) found(null, false)
+    else say({ next: null, check: 'failed' })
   })
-  const check = () => autoUpdater.checkForUpdates().catch(() => {})    // 'error' has it too
+  check = () => {
+    if (!versions.ready) autoUpdater.checkForUpdates().catch(() => {})    // 'error' has it too
+  }
   const timer = setInterval(check, EVERY)
   check()
 }

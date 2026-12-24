@@ -15,7 +15,7 @@ export default function Pairing({ result, forget, address, setAddress, start }) 
   }
 
   return (
-    <main className="phone">
+    <main className="page phone">
       <h2>Pair a phone</h2>
       <p>You only do this once for each phone. It has to be on the same wifi as this PC.</p>
       <ol>

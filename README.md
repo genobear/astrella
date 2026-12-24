@@ -31,9 +31,11 @@ and the app is started, so with auto-queue left on, pressing **Start** carries o
 tournaments.
 
 New versions download by themselves and install when you close the app, or straight away with
-the **Update** button at the top of the window. Running a newer installer over the app works too.
-Settings, the log and saved boards are in `%APPDATA%\Astrella`, so they stay when you update or
-uninstall.
+the **Update** button at the top of the window. The cog beside it opens the settings, which show your
+version and have **Check for updates**, to look for a new one without waiting for the check every 4
+hours. Updating stops the app if it is running, and the settings say so first. Running a newer
+installer over the app works too. Settings, the log and saved boards are in `%APPDATA%\Astrella`, so
+they stay when you update or uninstall.
 
 ## Solving a screenshot
 

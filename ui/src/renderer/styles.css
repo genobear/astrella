@@ -53,10 +53,10 @@ button.update {
   font-weight: 600;
 }
 button.update:hover { background: #6a79f7; }
+.tools { flex: none; margin-left: auto; display: flex; gap: 2px; }
 .icon {
   -webkit-app-region: no-drag;
   flex: none;
-  margin-left: auto;
   width: 32px;
   height: 28px;
   display: grid;
@@ -67,6 +67,7 @@ button.update:hover { background: #6a79f7; }
   color: var(--dim);
 }
 .icon:hover { background: var(--panel); }
+.icon[aria-expanded='true'] { background: var(--raised); color: var(--text); }
 .icon[aria-pressed='true'] { color: var(--star); }
 .icon[aria-pressed='true'] svg { fill: currentColor; }
 
@@ -235,9 +236,40 @@ button:disabled { opacity: 0.45; }
 }
 .rounds input:disabled { color: var(--dim); }
 
+/* what opens in place of the board */
+.page { flex: 1; overflow-y: auto; padding: 8px 20px 24px; border-top: 1px solid var(--line); }
+.page h2 { font-size: 16px; margin: 16px 0 4px; }
+
+/* settings */
+.group {
+  max-width: 720px;
+  margin-top: 12px;
+  padding: 0 16px;
+  background: var(--panel);
+  border-radius: 12px;
+}
+.row {
+  min-height: 60px;
+  padding: 10px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.row p { min-width: 0; font-weight: 600; }
+.row small { font-weight: 400; }
+.group .quiet { background: var(--raised); color: var(--text); }
+.group .quiet:hover:not(:disabled) { background: #333770; }
+.caution {
+  display: flex;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  color: var(--star);
+}
+.caution svg { flex: none; margin-top: 2px; }
+
 /* pairing */
-.phone { flex: 1; overflow-y: auto; padding: 8px 20px 24px; border-top: 1px solid var(--line); }
-.phone h2 { font-size: 16px; margin: 16px 0 4px; }
 .phone p, .phone li { color: var(--dim); max-width: 62ch; }
 .phone b { color: var(--text); font-weight: 600; }
 .phone ol { padding-left: 20px; margin: 12px 0; display: grid; gap: 6px; }
@@ -270,7 +302,7 @@ button:disabled { opacity: 0.45; }
   .dock { grid-column: 1; grid-row: 3; align-self: start; margin: 8px 0 0 16px; border: 0; border-radius: 12px; }
   .option { flex-wrap: wrap; padding: 12px 0; gap: 12px; }
   .switch { flex-basis: 100%; }
-  .stage, .phone { grid-column: 2; grid-row: 2 / 4; min-height: 0; border: 0; }
+  .stage, .page { grid-column: 2; grid-row: 2 / 4; min-height: 0; border: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

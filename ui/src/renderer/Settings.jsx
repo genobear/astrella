@@ -26,7 +26,7 @@ function Version({ current, next, ready, check, checked, running }) {
   return (
     <section className="group" aria-label="Version">
       <div className="row">
-        <p>Astrella {!own && current}<small role="status">{news}</small></p>
+        <p>Astrella {current}<small role="status">{news}</small></p>
         {ready
           ? <button className="primary" title="Closes the app, installs it and opens it again"
               onClick={() => tell({ do: 'update' })}>Update now</button>

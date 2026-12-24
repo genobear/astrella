@@ -1,7 +1,7 @@
 # What our installer adds to electron-builder's own, which already installs over the old version, in
 # the folder it was in. It says what it is about to do, and asks before going back to an older
-# version. There is room for about 55 letters. Settings are in %APPDATA%\Astrella, which neither it nor
-# the uninstaller touches.
+# version. There is room for about 55 letters. Settings are in %APPDATA%\Astrella (or
+# Astrella Dev), which neither it nor the uninstaller touches.
 
 !include WordFunc.nsh
 
@@ -14,7 +14,7 @@
 !macro customInit
   ReadRegStr $R0 SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" DisplayVersion
   ${if} $R0 != ""
-  ${andIf} "${VERSION}" != "0.0.0"               # built here, so it is not older than anything
+  ${andIf} "${PRODUCT_NAME}" == "Astrella"       # any dev build may replace another
     ${VersionCompare} "$R0" "${VERSION}" $R1
     ${if} $R1 == 1
       MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "${PRODUCT_NAME} $R0 is installed, which is newer than ${VERSION}.$\r$\n$\r$\nGo back to ${VERSION}? Your settings are kept." /SD IDYES IDYES +2

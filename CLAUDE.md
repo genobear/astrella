@@ -37,13 +37,16 @@ list and how to build and release.
 - Try changes on the pretend phone, not the real one:
   `python tests/pretend_phone.py npm run dev --prefix ui`.
 - The installed app holds its own copy of the code: after changing `src/` or `ui/`, run
-  `powershell -ExecutionPolicy Bypass -File build.ps1`, then the `Astrella-Setup.exe` it makes. It is
-  an installer because a single portable exe took over 7 seconds to open.
+  `powershell -ExecutionPolicy Bypass -File build.ps1`, then the `Astrella-Dev-Setup.exe` it makes.
+  That installs "Astrella Dev" beside the released app, sharing nothing with it but adb. It is an
+  installer because a single portable exe took over 7 seconds to open.
 - Releases update installed copies by themselves (`ui/src/main/updates.js`), as soon as one is
-  published. A build made here is version 0.0.0 and never updates itself. `ui/installer.nsh` is what
-  the installer says and asks when the app is already installed.
-- The app keeps everything it writes in `%APPDATA%\Astrella` (`HOME` in `src/watch.py`), also when
-  run from source: `settings.json`, `auto-solve-log.txt`, `solved/` and Electron's own `window/`.
+  published. A build made here has the last release's version with `dev_` before it, and never
+  updates itself. `ui/installer.nsh` is what the installer says and asks when the app is already
+  installed.
+- The app keeps everything it writes in `%APPDATA%\Astrella` (`HOME` in `src/watch.py`), or
+  `%APPDATA%\Astrella Dev` for a dev build and when run from source: `settings.json`,
+  `auto-solve-log.txt`, `solved/` and Electron's own `window/`.
   `src/solve.py` run by hand still saves in the project's own `solved/`.
 - It always opens stopped, and only connects to the phone once Start is pressed.
 - `auto-solve-log.txt` has every auto-solve move: the board as seen (`.x*`), then the cells

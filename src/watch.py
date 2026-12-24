@@ -14,7 +14,9 @@ from play import STUCK, Player, read_marks
 from solve import read_board, solve_board
 
 WIDTH = 864                      # phone frames are scaled to this before reading
-HOME = Path(os.environ.get("APPDATA") or Path.home()) / "Astrella"   # everything the app writes
+# everything the app writes; the window says where, as a dev build has a folder of its own
+HOME = Path(os.environ.get("ASTRELLA_HOME")
+            or Path(os.environ.get("APPDATA") or Path.home()) / "Astrella")
 SOLVED = HOME / "solved"
 LOG = HOME / "auto-solve-log.txt"
 CAPTURE = {                      # fastest first; the first one the phone supports is used

@@ -5,10 +5,16 @@ import updater from 'electron-updater'
 
 const EVERY = 4 * 60 * 60 * 1000
 
+/** Built here (see build.ps1) or run from source, so not a release: it keeps its files apart from
+ *  the released app's, and never updates, which would undo the changes being tried. */
+export const dev = !app.isPackaged || app.getName() === 'Astrella Dev'
+
 /** What the window shows: this version, the new one while there is one, and how the last look for
  *  one went: 'checking', 'latest', 'failed', or 'never' for a build that does not update. */
 export const versions = {
-  type: 'versions', current: app.getVersion(), next: null, ready: false, check: 'never', checked: null
+  type: 'versions',
+  current: !dev ? app.getVersion() : app.isPackaged ? `dev_${app.getVersion()}` : 'dev',
+  next: null, ready: false, check: 'never', checked: null
 }
 
 /** Looks for a new version now. Does nothing in a build that does not update. */
@@ -16,8 +22,7 @@ export let check = () => {}
 
 /** Calls `changed` when `versions` has, and `failed` if the installer could not be started. */
 export function watchForUpdates(changed, failed) {
-  // 0.0.0 was built from source: a release would undo the changes being tried
-  if (!app.isPackaged || versions.current === '0.0.0') return
+  if (dev) return
   versions.check = 'checking'
   const { autoUpdater } = updater
   const say = (news) => { Object.assign(versions, news); changed() }

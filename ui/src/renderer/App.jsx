@@ -51,7 +51,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="titlebar">
-        <h1>Astrella {versions?.current !== '0.0.0' && versions?.current}</h1>
+        <h1>Astrella {versions?.current}</h1>
         {versions?.next && <Update {...versions} running={state?.running} />}
         <div className="tools">
           {state && (

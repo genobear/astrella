@@ -5,9 +5,10 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { check, install, versions, watchForUpdates } from './updates.js'
+import { check, dev, install, versions, watchForUpdates } from './updates.js'
 
-const HOME = join(process.env.APPDATA || app.getPath('appData'), 'Astrella')
+const NAME = dev ? 'Astrella Dev' : 'Astrella'
+const HOME = join(process.env.APPDATA || app.getPath('appData'), NAME)
 app.setPath('userData', join(HOME, 'window'))        // Electron's own files, apart from ours
 
 let win, engine, quitting = false, updating = false
@@ -21,7 +22,9 @@ function engineCommand() {
 
 function startEngine() {
   const [file, args] = engineCommand()
-  const child = engine = spawn(file, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+  const child = engine = spawn(file, args, {
+    windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ASTRELLA_HOME: HOME }
+  })
   let errors = '', ended = false
   child.stderr.on('data', (data) => { errors = (errors + data).slice(-2000) })
   child.stdin.on('error', () => {})                  // it has gone; 'exit' deals with that
@@ -77,7 +80,7 @@ function tell(command) {
 
 function openWindow() {
   win = new BrowserWindow({
-    title: 'Astrella',
+    title: NAME,
     width: 600,
     height: 820,
     minWidth: 440,
@@ -89,6 +92,7 @@ function openWindow() {
     titleBarOverlay: { color: '#0e0f22', symbolColor: '#a6abd8', height: 40 },
     webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: true }
   })
+  win.on('page-title-updated', (event) => event.preventDefault())      // keep NAME
   win.once('ready-to-show', () => win.show())
   win.on('closed', () => { win = null })
   // never play on behind a window whose Stop button does not work

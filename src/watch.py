@@ -430,7 +430,8 @@ def pieces(moves, pauses):
 
 def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda marks: None,
          live=lambda: False, thinking=lambda: 1, finger=lambda: 1):
-    """Watch until `stop` is set; emit(connected, status, solved board or None, timing).
+    """Watch until `stop` is set; emit(connected, status, solved board or None, timing,
+    when the picture was asked for), the last only with a board.
 
     auto() says how to play right now: "fast", "natural" or None to only watch.
     queue() gives the Tournament that is being queued for, or None.
@@ -497,7 +498,7 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda m
         timing = f"screen {got - t:.2f}s + solve {time.time() - got:.2f}s" if board else ""
         mode = auto()
         if board or not (mode and watcher.on_screen):
-            emit(True, watcher.status, board, timing)
+            emit(True, watcher.status, board, timing, t)
         if board:
             shown.new_board(t)
         marks = watcher.marks()                  # after the answer, which must not wait for it

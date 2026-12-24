@@ -118,7 +118,7 @@ button:disabled { opacity: 0.45; }
   gap: 8px;
   padding: 0 16px 12px;
 }
-.fit { flex: 1; min-height: 0; }
+.fit { flex: 1; min-height: 0; position: relative; container-type: size; }
 .board { width: 100%; height: 100%; display: block; }
 .board .thin { stroke: #ffffffb8; stroke-width: 0.022; fill: none; }
 .board .thick { stroke: #14122a; stroke-width: 0.1; fill: none; stroke-linecap: round; }
@@ -129,8 +129,56 @@ button:disabled { opacity: 0.45; }
   stroke-width: 0.06;
   stroke-linejoin: round;
   animation: appear 0.16s ease-out backwards;
+  transition: fill 0.6s;
 }
 @keyframes appear { from { transform: scale(0.3); opacity: 0; } }
+
+/* the last star is placed: the board turns to night, and its stars to gold in a wave */
+.board .ground { transition: opacity 0.6s; }
+.party .ground { opacity: 0.26; }
+.party .star {
+  fill: var(--star);
+  transition: fill 0.2s var(--wave);
+  animation: appear 0.16s ease-out backwards, cheer 0.7s var(--wave) ease-out;
+}
+@keyframes cheer { 30% { transform: scale(1.7) rotate(18deg); } 65% { transform: scale(0.9); } }
+.sparks { position: fixed; inset: 0; z-index: 2; width: 100%; height: 100%; pointer-events: none; }
+.solved {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: radial-gradient(ellipse 52cqmin 30cqmin, #0e0f22e6 30%, #0e0f2200);
+  animation: come 0.5s 0.45s backwards, go 0.5s 3.7s forwards;
+}
+.solved p {
+  text-align: center;
+  font: 700 21cqmin/1.1 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  filter: drop-shadow(0 0 3cqmin #ffc85780) drop-shadow(0 0.6cqmin 0.8cqmin #0008);
+}
+.solved span {
+  display: inline-block;
+  background: linear-gradient(#fffaf0 25%, var(--star) 80%);
+  background-clip: text;
+  color: transparent;
+  animation: land 0.6s cubic-bezier(0.2, 1.6, 0.4, 1) backwards;
+}
+.solved small {
+  color: #fff6dc;
+  font-size: 9cqmin;
+  font-weight: 600;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  animation: land 0.5s 1.15s cubic-bezier(0.2, 1.4, 0.4, 1) backwards;
+}
+@keyframes land { from { transform: translateY(0.35em) scale(0.3); opacity: 0; } }
+@keyframes come { from { opacity: 0; } }
+@keyframes go { to { opacity: 0; } }
+
 .stage footer { flex: none; display: flex; justify-content: center; align-items: center; gap: 16px; }
 .stage footer p {
   display: flex;

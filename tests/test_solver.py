@@ -354,7 +354,9 @@ class ProcessTest(unittest.TestCase):
         """At full speed every star is in one long move, and each has to show as it is placed."""
         self.tell(do="set", auto=True, mode="fast", view="live", finger_percent=300)
         self.tell(do="start")
+        started = time.time()
         board = self.until(lambda n: n["type"] == "board")
+        self.assertTrue(started - 1 < board["began"] < time.time())
         stars = lambda n: {(r, c) for r, row in enumerate(n.get("marks", ()))
                            for c, mark in enumerate(row) if mark == 2}
         self.assertFalse(stars(self.until(lambda n: n["type"] == "marks")))

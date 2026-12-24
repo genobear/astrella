@@ -26,7 +26,8 @@ cover the rules, modes and controls.
 | Auto-queue tournaments | Enters and plays the number of tournaments you set, **paying the coin entry each time** |
 
 Under the board, **Solved** shows the answer and **Live** shows the board as it is on the phone right
-now, with the stars and X's placed so far. Live keeps reading the screen while auto-solve taps.
+now, with the stars and X's placed so far. Live keeps reading the screen while auto-solve taps, and
+celebrates when the last star is placed, with the time the board took.
 
 The app remembers your options between launches. The phone is only touched while one of these is on
 and the app is started, so with auto-queue left on, pressing **Start** carries on entering

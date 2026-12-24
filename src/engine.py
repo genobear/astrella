@@ -9,7 +9,8 @@ in   {"do": "hello"}                           send everything the window needs 
                                                finger_percent, queue, rounds, on_top, view
      {"do": "pair", "address": "", "code": ""}
 out  {"type": "state", ...}                    see Engine.state
-     {"type": "board", "grid", "colours", "stars", "level", "timing"}
+     {"type": "board", "grid", "colours", "stars", "level", "timing", "began"}
+                                               began: when it was first seen, in seconds since 1970
      {"type": "marks", "marks"}                what is in each cell of that board on the phone now:
                                                0 nothing, 1 an X, 2 a star. Auto-solve's own marks
                                                come as they are made, before the screen is read
@@ -146,14 +147,14 @@ class Engine:
         self.stop = None
         self.say("off", "Stopped")
 
-    def show(self, address, connected, status, board, timing):
+    def show(self, address, connected, status, board, timing, began=None):
         self.say("on" if connected else "warn", status)
         if connected:
             self.save({"address": address})      # it worked, so remember it
         if board:
             grid, colours, level, stars = board
             self.board = {"type": "board", "grid": grid, "colours": colours, "stars": stars,
-                          "level": level, "timing": timing}
+                          "level": level, "timing": timing, "began": began}
             self.marks = None
             self.send(self.board)
 

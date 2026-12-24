@@ -1,6 +1,7 @@
 import { ArrowLeft, Minus, Pin, Play, Plus, Settings as Cog, Smartphone, Square } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import Board, { STAR } from './Board.jsx'
+import Celebration, { useCelebration } from './Celebration.jsx'
 import Pairing from './Pairing.jsx'
 import Settings from './Settings.jsx'
 
@@ -42,6 +43,7 @@ export default function App() {
   }, [])
 
   const live = state?.options.view === 'live'        // the board as it is on the phone right now
+  const [party, endParty] = useCelebration(board, marks, live && !page)
   const typed = address ?? state?.options.address ?? ''
   const open = (next) => {
     setPage(next)
@@ -100,7 +102,8 @@ export default function App() {
             {board
               ? <div className="fit">
                   <Board key={`${live}${JSON.stringify(board.stars)}`} board={board}
-                    marks={live ? marks ?? NOTHING : null} />
+                    marks={live ? marks ?? NOTHING : null} wave={party?.from} />
+                  {party && <Celebration party={party} end={endParty} />}
                 </div>
               : <p className="empty"><Sky />{state?.running
                   ? 'Open a board on the phone' : 'Press Start, and boards appear here'}</p>}

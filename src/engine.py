@@ -5,7 +5,8 @@ stdout. Closing stdin ends it, so it can never outlive the window and keep playi
 
 in   {"do": "hello"}                           send everything the window needs to draw itself
      {"do": "start", "address": ""}  {"do": "stop"}
-     {"do": "set", "auto": true}               any of auto, mode, queue, rounds, on_top, view
+     {"do": "set", "auto": true}               any of auto, mode, thinking, queue, rounds,
+                                               on_top, view
      {"do": "pair", "address": "", "code": ""}
 out  {"type": "state", ...}                    see Engine.state
      {"type": "board", "grid", "colours", "stars", "level", "timing"}
@@ -20,8 +21,9 @@ from watch import HOME, Phone, loop
 
 SETTINGS = HOME / "settings.json"
 ADDRESS = re.compile(r"\d{1,3}(\.\d{1,3}){3}:\d{2,5}")
-OPTIONS = {"auto": False, "mode": "natural", "queue": False, "rounds": 5, "on_top": True,
-           "view": "solved", "address": ""}
+OPTIONS = {"auto": False, "mode": "natural", "thinking": 1, "queue": False, "rounds": 5,
+           "on_top": True, "view": "solved", "address": ""}
+MOST_THINKING = 3                                # extra seconds; the slider ends here too
 
 
 def clean(options):
@@ -29,6 +31,8 @@ def clean(options):
     good = {k: bool(options[k]) for k in ("auto", "queue", "on_top") if k in options}
     if options.get("mode") in ("fast", "natural"):
         good["mode"] = options["mode"]
+    if type(options.get("thinking")) in (int, float):
+        good["thinking"] = round(min(MOST_THINKING, max(0, options["thinking"])), 1)
     if options.get("view") in ("solved", "live"):
         good["view"] = options["view"]
     if str(options.get("rounds", "")).strip().isdecimal():
@@ -118,7 +122,7 @@ class Engine:
                 self.events.put(lambda: self.failed(stop, problem))
                 return
             loop(phone, emit, stop, lambda: self.auto, lambda: self.tournament, seen,
-                 lambda: self.options["view"] == "live")
+                 lambda: self.options["view"] == "live", lambda: self.options["thinking"])
         threading.Thread(target=work, daemon=True).start()
 
     def failed(self, stop, problem):

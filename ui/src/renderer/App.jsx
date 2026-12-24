@@ -166,7 +166,7 @@ function Sky() {
 }
 
 function Dock({ state: { options, note, finished, running } }) {
-  const { auto, mode, queue, rounds, view } = options
+  const { auto, mode, thinking, queue, rounds, view } = options
   return (
     <section className="dock" aria-label="Playing for you">
       <div className="option">
@@ -176,6 +176,7 @@ function Dock({ state: { options, note, finished, running } }) {
         <Choice name="mode" label="How to solve" value={mode} disabled={!auto}
           options={[['fast', 'Fast'], ['natural', 'Natural']]} />
       </div>
+      {auto && mode === 'natural' && <Thinking saved={thinking} />}
       <div className="option">
         <Switch on={queue} change={(on) => set({ queue: on })} label="Auto-queue tournaments"
           hint={note ? note.text
@@ -194,6 +195,26 @@ function Switch({ on, change, label, hint, tone }) {
       <input type="checkbox" role="switch" checked={on} onChange={(e) => change(e.target.checked)} />
       <i />
       <span>{label}<small className={tone || undefined}>{hint}</small></span>
+    </label>
+  )
+}
+
+/** How much longer to think when no move is obvious, up to MOST_THINKING in engine.py. The range in
+ *  the hint is the one in Player.think in play.py. */
+function Thinking({ saved }) {
+  const [value, setValue] = useState(saved)          // its own, so that dragging never jumps back
+  const change = (e) => {
+    setValue(Number(e.target.value))
+    set({ thinking: Number(e.target.value) })
+  }
+  const hint = value
+    ? `About ${(value * 0.4).toFixed(1)} to ${(value * 1.6).toFixed(1)}s longer on hard moves`
+    : 'No longer than usual on hard moves'
+  return (
+    <label className="option slider">
+      <span>Thinking time<small>{hint}</small></span>
+      <input type="range" min="0" max="3" step="0.2" value={value} onChange={change}
+        aria-label="Thinking time" aria-valuetext={hint} />
     </label>
   )
 }

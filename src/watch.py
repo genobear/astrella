@@ -346,22 +346,35 @@ def follow(phone, watcher, seen, moving):
             seen(marks)
 
 
+def pieces(moves, pauses):
+    """Split a move into parts of about a second, because what the phone has been sent cannot be
+    stopped. Never where there is no pause: that is the middle of a double tap, or a fast move."""
+    first = took = 0
+    for i, pause in enumerate(pauses, 1):
+        took += pause + .1                       # roughly what a tap takes
+        if i == len(pauses) or (pause and took >= 1):
+            yield moves[first:i], pauses[first:i]
+            first, took = i, 0
+
+
 def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda marks: None,
-         live=lambda: False):
+         live=lambda: False, thinking=lambda: 0):
     """Watch until `stop` is set; emit(connected, status, solved board or None, timing).
 
     auto() says how to play right now: "fast", "natural" or None to only watch.
     queue() gives the Tournament that is being queued for, or None.
     seen(marks) gets what is in each cell, every time a board has been looked at. live() says
-    whether someone is watching those, so that it has to keep up with the phone."""
+    whether someone is watching those, so that it has to keep up with the phone. thinking()
+    is for Player."""
     grab, watcher = phone.grab, Watcher()
 
-    def wait(seconds):                           # ends early if auto-solve is switched
-        mode, end = auto(), time.time() + seconds
-        while time.time() < end and auto() == mode and not stop.wait(.05):
-            pass
+    def wait(seconds):                           # true if ended early, by a switch or by Stop
+        end = time.time() + seconds
+        while time.time() < end:
+            if stop.wait(.05) or auto() != playing:
+                return True
 
-    def touch(*strokes):                         # Stop cuts a pause short: do not tap after it
+    def touch(moves, pauses):                    # Stop cuts a pause short: do not tap after it
         if stop.is_set():
             return
         moved = threading.Event()
@@ -369,10 +382,13 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda m
             threading.Thread(target=follow, args=(phone, watcher, seen, moved),
                              daemon=True).start()
         try:
-            phone.touch(*strokes)
+            for i, piece in enumerate(pieces(moves, pauses)):
+                if i and (stop.is_set() or auto() != playing):
+                    break
+                phone.touch(*piece)
         finally:
             moved.set()
-    player, playing = Player(None, wait), None
+    player, playing = Player(None, wait, thinking=thinking), None
     while not stop.is_set():
         t = time.time()
         try:
@@ -406,7 +422,7 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda m
         if marks:
             seen(marks)
         if mode != playing:                      # just switched: start with a clear head
-            player, playing = Player(None, wait), mode
+            player, playing = Player(None, wait, thinking=thinking), mode
         if mode and watcher.on_screen and not stop.is_set():
             try:
                 move = play(watcher, marks, player, touch, mode)

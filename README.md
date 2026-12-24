@@ -21,6 +21,7 @@ cover the rules, modes and controls.
 |---|---|
 | Auto-solve, Fast | Double taps every star |
 | Auto-solve, Natural | Solves step by step at a person's pace, X's included |
+| Thinking time | With Natural: how much longer to think when no move is obvious, at random within the range shown. Obvious stars still go down quickly, one after the other |
 | Auto-queue tournaments | Enters and plays the number of tournaments you set, **paying the coin entry each time** |
 
 Under the board, **Solved** shows the answer and **Live** shows the board as it is on the phone right

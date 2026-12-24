@@ -251,7 +251,7 @@ class Player:
     def new_game(self, grid, k, solution):
         self.grid, self.solution = grid, set(solution)
         self.mind = Reasoner(grid, k, solution) if grid else None
-        self.before, self.stuck, self.at, self.moves = None, 0, None, []
+        self.before, self.stuck, self.at, self.moves, self.makes = None, 0, None, [], []
         self.crossed, self.dragged, self.assumed = set(), set(), set()
         self.starred, self.failed, self.checked = set(), {}, False
         self.usual = None                        # seconds to think about a step of weight 1
@@ -305,6 +305,7 @@ class Player:
 
         slow = .5 + self.thinking() / 2
         moves, pauses = [[x] for x in sorted(wrong)], [.1] * len(wrong)
+        makes = [EMPTY] * len(wrong)             # what each touch leaves there, or None if unsure
         self.crossed, self.dragged, self.starred = set(), set(), set()
         for cells, kind, _ in plan:
             for m in strokes(cells, self.at, self.drags and kind == CROSS):
@@ -314,13 +315,14 @@ class Player:
                 gap = 0 if mode == "fast" else random.uniform(
                     *((.1 * slow, .35 * slow) if kind == STAR else (.02, .08)))
                 pauses += [0, gap] if double else [gap]
+                makes += [None, STAR] if double else [CROSS if kind == CROSS else None]
                 if len(m) > 1:
                     self.dragged |= set(m)
             if kind == STAR:
                 self.starred |= cells
             else:
                 self.crossed |= cells
-        self.moves, self.before = moves, marks
+        self.moves, self.makes, self.before = moves, makes, marks
         self.touch([[((c + .5) / n, (r + .5) / n) for r, c in m] for m in moves], pauses)
         self.wait(SETTLE)
         return "Solving..."

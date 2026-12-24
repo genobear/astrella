@@ -4,14 +4,14 @@ The phone is only ever touched while Auto-solve is on, and then only on the boar
 or, while the tournament queue is on, on the buttons tournament.py picks.
 The window is in ui/, what it talks to in engine.py, the auto-solving in play.py.
 """
-import gzip, io, os, select, shutil, socket, struct, subprocess, threading, time
+import gzip, io, os, re, select, shutil, socket, struct, subprocess, threading, time
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
 from play import STUCK, Player, read_marks
-from solve import read_board, solve_board
+from solve import read_again, read_board, solve_board
 
 WIDTH = 864                      # phone frames are scaled to this before reading
 # everything the app writes; the window says where, as a dev build has a folder of its own
@@ -189,24 +189,43 @@ class Phone:
         except Exception:
             raise PhoneError("Lost the phone's screen")
 
-    def touch(self, moves, pauses):
-        """Tap (one point) or drag (several points) in screen pixels, each with a pause after."""
+    def touch(self, moves, pauses, touched=lambda i: None):
+        """Tap (one point) or drag (several points) in screen pixels, each with a pause after.
+        touched(i) is called as soon as the phone has done number i."""
         steps = []
-        for points, pause in zip(moves, pauses):
+        for i, (points, pause) in enumerate(zip(moves, pauses)):
             points = [f"{round(x)} {round(y)}" for x, y in points]
             if len(points) == 1:
-                steps.append(f"input tap {points[0]}")
+                step = f"input tap {points[0]}"
             else:
                 # drags are always straight lines; no need to hold first
-                steps.append(f"input swipe {points[0]} {points[-1]} {60 + 45 * len(points)}")
+                step = f"input swipe {points[0]} {points[-1]} {60 + 45 * len(points)}"
+            steps.append(f"{step} && echo touched {i}")
             if pause:
                 steps.append(f"sleep {pause:.2f}")
-        res = self.call("-s", self.serial, "shell", "; ".join(steps), timeout=40)
-        said = (res.stdout + res.stderr).decode(errors="replace")
+        said, late = "", threading.Event()
+        with subprocess.Popen([self.adb, "-s", self.serial, "shell", "; ".join(steps)],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, creationflags=NO_CONSOLE) as adb:
+            limit = threading.Timer(40, lambda: (late.set(), adb.kill()))
+            limit.start()
+            try:
+                for line in adb.stdout:          # each comes when the phone says it
+                    line = line.decode(errors="replace")
+                    done = re.fullmatch(r"touched (\d+)\s*", line)
+                    if done:
+                        touched(int(done[1]))
+                    else:
+                        said += line
+                adb.wait()
+            finally:
+                limit.cancel()
+        if late.is_set():
+            raise PhoneError("Phone stopped answering")
         if "SecurityException" in said:
             raise PhoneError("The phone blocks taps from a PC - in Developer options, turn on "
                              "'USB debugging (Security settings)'")
-        if res.returncode:
+        if adb.returncode:
             raise PhoneError("Lost the phone while tapping")
 
     def pick_mode(self):
@@ -236,11 +255,17 @@ class Watcher:
     def __init__(self):
         self.last, self.misses, self.status = None, 0, ""
         self.on_screen, self.answer = None, None  # what play() needs while a board is showing
+        self.seen = None                         # what read() found last
 
     @staticmethod
     def shrink(frame):
         return np.asarray(frame.resize((WIDTH, round(frame.height * WIDTH / frame.width)),
                                        Image.BILINEAR))
+
+    def read(self, a):
+        """read_board, but quick while the board stays the same."""
+        self.seen = self.seen and read_again(a, self.seen) or read_board(a)
+        return self.seen
 
     def marks(self):
         """What is in each cell of the board in the last frame, or None without one."""
@@ -249,10 +274,11 @@ class Watcher:
             return read_marks(a[y0:y1, x0:x1], grid, colours)
 
     def glance(self, frame):
-        """The marks in a frame taken during a move, or None if it does not show that board."""
+        """The marks in a frame taken while look() is not looking, or None if it does not show
+        that board."""
         a, last = self.shrink(frame), self.last
         try:
-            grid, colours, (x0, y0, x1, y1) = read_board(a)
+            grid, colours, (x0, y0, x1, y1) = self.read(a)
         except SystemExit:
             return None
         return read_marks(a[y0:y1, x0:x1], grid, colours) if grid == last else None
@@ -264,7 +290,7 @@ class Watcher:
             self.status = "Phone screen is off (or the app blocks capture)"
             return None
         try:
-            grid, colours, box = read_board(a)
+            grid, colours, box = self.read(a)
         except SystemExit as e:
             if "could not find" in str(e):
                 self.misses, self.status = 0, "Waiting for a board"
@@ -297,12 +323,53 @@ class Watcher:
             frame.save(path)
 
 
+class Shown:
+    """The marks the window shows. The ones auto-solve makes are shown the moment the phone has been
+    touched, and the screen, which is always read a little later, corrects them."""
+
+    def __init__(self, tell):
+        self.tell, self.lock = tell, threading.Lock()        # two threads read the screen
+        self.new_board(0)
+
+    def new_board(self, taken):
+        with self.lock:
+            self.marks, self.latest = None, taken
+            self.made = {}                       # cell: when it was touched, reads it was not in
+
+    def make(self, cells, mark):
+        with self.lock:
+            if self.marks is None or mark is None:
+                return
+            marks = [list(row) for row in self.marks]
+            for r, c in cells:
+                marks[r][c] = mark
+                self.made[r, c] = time.time(), 0
+            self.marks = marks
+            self.tell(marks)
+
+    def read(self, marks, taken):
+        """What the screen showed; the picture was asked for at `taken`."""
+        with self.lock:
+            if taken < self.latest:              # the other thread already had a newer one
+                return
+            self.latest, marks = taken, [list(row) for row in marks]
+            for (r, c), (when, missing) in list(self.made.items()):
+                if taken > when:                 # else it is from before the touch
+                    if missing or marks[r][c] == self.marks[r][c]:
+                        del self.made[r, c]
+                        continue
+                    self.made[r, c] = when, 1    # maybe just not drawn yet: believe the next one
+                marks[r][c] = self.marks[r][c]
+            self.marks = marks
+            self.tell(marks)
+
+
 def play(watcher, marks, player, touch, mode):
     """One auto-solve move on the board in the last frame. -> status or None if finished."""
     _, grid, _, (x0, y0, x1, y1), scale = watcher.on_screen
     player.touch = lambda moves, pauses: touch(
         [[((x0 + x * (x1 - x0)) * scale, (y0 + y * (y1 - y0)) * scale) for x, y in m]
-         for m in moves], pauses)
+         for m in moves], pauses, list(zip(player.moves, player.makes)))
     before = player.before
     move = player.step(grid, *watcher.answer, marks, mode)
     if (move and player.moves) or (not move and before is not None):
@@ -337,15 +404,17 @@ def queue_step(tournament, frame, touch):
     return status
 
 
-def follow(phone, watcher, seen, moving):
-    """Report the marks while a move is under way, which can take several seconds."""
-    while not moving.wait(.1):
+def follow(phone, watcher, shown, done, end):
+    """Keep reading the marks while auto-solve thinks, which can take many seconds. Stops just
+    before the end, to leave the phone free for the taps."""
+    while not done.wait(.1) and time.time() < end - .5:
+        taken = time.time()
         try:
             marks = watcher.glance(phone.capture(phone.mode))
-        except Exception:                        # the move itself notices a lost phone
+        except Exception:                        # loop() notices a lost phone
             continue
-        if marks and not moving.is_set():        # once it has ended, loop() has newer ones
-            seen(marks)
+        if marks:
+            shown.read(marks, taken)
 
 
 def pieces(moves, pauses):
@@ -365,35 +434,39 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda m
 
     auto() says how to play right now: "fast", "natural" or None to only watch.
     queue() gives the Tournament that is being queued for, or None.
-    seen(marks) gets what is in each cell, every time a board has been looked at. live() says
-    whether someone is watching those, so that it has to keep up with the phone. thinking()
-    is for Player."""
-    grab, watcher = phone.grab, Watcher()
+    seen(marks) gets what is in each cell, every time a board has been looked at or auto-solve
+    has marked it. live() says whether someone is watching those, so that it has to keep up with
+    the phone. thinking() is for Player."""
+    grab, watcher, shown = phone.grab, Watcher(), Shown(seen)
 
     def wait(seconds):                           # true if ended early, by a switch or by Stop
-        end = time.time() + seconds
-        while time.time() < end:
-            if stop.wait(.05) or auto() != playing:
-                return True
-
-    def touch(moves, pauses):                    # Stop cuts a pause short: do not tap after it
-        if stop.is_set():
-            return
-        # The race can end during a long think, and then a button may be where the board was
-        if watcher.on_screen and time.time() - t > 1 and (
-                watcher.glance(phone.capture(phone.mode)) is None):
-            return
-        moved = threading.Event()
-        if live() and watcher.on_screen:
-            threading.Thread(target=follow, args=(phone, watcher, seen, moved),
+        end, done = time.time() + seconds, threading.Event()
+        if seconds > 1 and live() and watcher.on_screen:
+            threading.Thread(target=follow, args=(phone, watcher, shown, done, end),
                              daemon=True).start()
         try:
-            for i, piece in enumerate(pieces(moves, pauses)):
-                if i and (stop.is_set() or auto() != playing):
-                    break
-                phone.touch(*piece)
+            while time.time() < end:
+                if stop.wait(.05) or auto() != playing:
+                    return True
         finally:
-            moved.set()
+            done.set()
+
+    def touch(moves, pauses, makes=()):          # makes: the cells and mark of each move
+        if stop.is_set():                        # it cut a pause short: do not tap after it
+            return
+        # The race can end during a long think, and then a button may be where the board was
+        if watcher.on_screen and time.time() - t > 1:
+            taken = time.time()
+            marks = watcher.glance(phone.capture(phone.mode))
+            if marks is None:
+                return
+            shown.read(marks, taken)
+        first = 0
+        for some, gaps in pieces(moves, pauses):
+            if first and (stop.is_set() or auto() != playing):
+                break
+            phone.touch(some, gaps, lambda i: makes and shown.make(*makes[first + i]))
+            first += len(some)
     player, playing = Player(None, wait, thinking=thinking), None
     while not stop.is_set():
         t = time.time()
@@ -424,9 +497,11 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda m
         mode = auto()
         if board or not (mode and watcher.on_screen):
             emit(True, watcher.status, board, timing)
+        if board:
+            shown.new_board(t)
         marks = watcher.marks()                  # after the answer, which must not wait for it
         if marks:
-            seen(marks)
+            shown.read(marks, t)
         if mode != playing:                      # just switched: start with a clear head
             player, playing = Player(None, wait, thinking=thinking), mode
         if mode and watcher.on_screen and not stop.is_set():

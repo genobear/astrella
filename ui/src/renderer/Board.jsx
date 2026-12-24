@@ -55,7 +55,7 @@ function Board({ board: { grid, colours, stars: answer }, marks }) {
       <rect className="thick" x="0" y="0" width={n} height={n} rx="0.08" />
       {stars.map(({ r, c }) => (
         <g key={r * n + c} transform={`translate(${c + 0.5} ${r + 0.5})`}>
-          <polygon className="star" points={star} style={{ animationDelay: `${r * 10}ms` }} />
+          <polygon className="star" points={star} style={marks ? null : { animationDelay: `${r * 10}ms` }} />
         </g>
       ))}
     </svg>

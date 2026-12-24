@@ -87,6 +87,7 @@ def touch(folder, script):
     marks = read_marks(folder)
     n, last = len(marks), None
     for step in script.split("; "):
+        step, _, answer = step.partition(" && echo ")
         with open(folder / "taps.log", "a") as log:
             log.write(f"{time.time():.3f} {step}\n")
         if not marks:                            # a screen without a board
@@ -109,6 +110,7 @@ def touch(folder, script):
             marks[r][c], last = int(not marks[r][c]), (r, c)
         (folder / "marks.json").write_text(json.dumps(marks))
         time.sleep(.03)                          # a real tap takes a moment as well
+        print(answer, flush=True)
 
 
 def adb(folder, args):

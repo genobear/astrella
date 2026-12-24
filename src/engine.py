@@ -11,7 +11,8 @@ in   {"do": "hello"}                           send everything the window needs 
 out  {"type": "state", ...}                    see Engine.state
      {"type": "board", "grid", "colours", "stars", "level", "timing"}
      {"type": "marks", "marks"}                what is in each cell of that board on the phone now:
-                                               0 nothing, 1 an X, 2 a star
+                                               0 nothing, 1 an X, 2 a star. Auto-solve's own marks
+                                               come as they are made, before the screen is read
      {"type": "paired", "problem": ""}         no problem: it worked
 """
 import json, os, queue, re, sys, threading, time

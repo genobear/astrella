@@ -12,7 +12,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import engine, play, watch, words                                  # noqa: E401,F401
 from pretend_phone import install
-from solve import PALETTE, read_board, render, solve_board, valid
+from solve import PALETTE, read_again, read_board, render, solve_board, valid
 from tournament import LOST, Tournament
 
 ONE_STAR = """
@@ -265,7 +265,7 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(self.taps(), before)
 
     def test_live_board_follows_the_phone(self):
-        """Fast places every star in one long move, so this also needs the reading during it."""
+        """Fast places every star in one long move, and each has to show as it is placed."""
         self.tell(do="set", auto=True, mode="fast", view="live")
         self.tell(do="start")
         board = self.until(lambda n: n["type"] == "board")
@@ -275,7 +275,7 @@ class ProcessTest(unittest.TestCase):
         answer, seen = {tuple(s) for s in board["stars"]}, []
         while not seen or seen[-1] != answer:
             seen.append(stars(self.until(stars)))
-        self.assertGreater(len(seen), 1)
+        self.assertEqual([len(some) for some in seen], list(range(1, 43)))
         self.assertTrue(all(some <= answer for some in seen))
         self.engine.stdin.close()
         self.engine.wait(5)
@@ -287,6 +287,126 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(self.engine.wait(5), 0)
 
 
+def pretend_watcher():
+    return mock.Mock(on_screen=True, status="Solved", **{"marks.return_value": None})
+
+
+class ReadAgainTest(unittest.TestCase):
+    """The quick look at a board already read must never mistake something else for it."""
+
+    def setUp(self):
+        self.grid = [["ABCDEFGHIJKLMN".index(ch) for ch in row] for row in THREE_STAR.split()]
+        self.solution = solve_board(self.grid)[0][0]
+        self.seen = read_board(self.screen(self.solution))
+
+    def screen(self, stars, grid=None, at=(36, 600)):
+        screen = Image.new("RGB", (1080, 2400), (18, 18, 40))
+        screen.paste(render(grid or self.grid, PALETTE, stars), at)
+        return np.asarray(screen)
+
+    def test_same_board_with_other_marks(self):
+        now = self.screen(self.solution[:9])
+        self.assertEqual(read_again(now, self.seen), read_board(now))
+
+    def test_anything_else(self):
+        board = self.screen(self.solution)
+        covered = board.copy()
+        covered[1000:1300, 200:880] = 240
+        other = [row[::-1] for row in self.grid]
+        for name, now in (("dimmed", (board * .4).astype(np.uint8)), ("covered", covered),
+                          ("moved", self.screen(self.solution, at=(36, 700))),
+                          ("other board", self.screen([], other)),
+                          ("gone", np.zeros_like(board))):
+            with self.subTest(name):
+                self.assertIsNone(read_again(now, self.seen))
+
+
+    def test_agrees_with_a_full_read_while_fading(self):
+        board = self.screen(self.solution)
+        for light in np.arange(.2, 1, .05):
+            now = (board * light).astype(np.uint8)
+            again = read_again(now, self.seen)
+            with self.subTest(light=light):
+                if again:
+                    self.assertEqual(again, read_board(now))
+
+
+class ShownTest(unittest.TestCase):
+    """Auto-solve's marks show at once, and the screen corrects them."""
+
+    def setUp(self):
+        self.told, self.now = [], 10
+        clock = mock.patch.object(watch.time, "time", lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.shown = watch.Shown(self.told.append)
+        self.shown.read([[0, 0, 0]], 9)
+        self.shown.make([(0, 1)], 2)             # at 10
+
+    def test_shows_at_once(self):
+        self.assertEqual(self.told, [[[0, 0, 0]], [[0, 2, 0]]])
+
+    def test_picture_from_before_the_tap(self):
+        for taken in (9.5, 9.8, 9.9):            # however many: only the player's X is news
+            self.shown.read([[1, 0, 0]], taken)
+        self.assertEqual(self.told[-1], [[1, 2, 0]])
+
+    def test_missed_tap_goes_after_two_reads(self):
+        self.shown.read([[0, 0, 0]], 11)
+        self.assertEqual(self.told[-1], [[0, 2, 0]])
+        self.shown.read([[0, 0, 0]], 12)
+        self.assertEqual(self.told[-1], [[0, 0, 0]])
+
+    def test_once_seen_the_screen_decides(self):
+        self.shown.read([[0, 2, 0]], 11)
+        self.shown.read([[0, 0, 0]], 10.5)       # an older picture that took longer to arrive
+        self.assertEqual(self.told[-1], [[0, 2, 0]])
+        self.shown.read([[0, 1, 0]], 12)         # changed by the player
+        self.assertEqual(self.told[-1], [[0, 1, 0]])
+
+    def test_nothing_is_left_of_the_last_board(self):
+        self.shown.new_board(11)
+        self.shown.make([(0, 0)], 1)             # not read yet: there is nothing to add it to
+        self.shown.read([[0, 0, 0]], 11)
+        self.assertEqual(self.told[-1], [[0, 0, 0]])
+
+    def test_reads_on_while_thinking(self):
+        stop, seen = threading.Event(), []
+
+        def play(watcher, marks, player, touch, _):
+            player.wait(1.2)
+            stop.set()
+        watcher = pretend_watcher()
+        watcher.glance.return_value = [[1]]
+        with mock.patch.object(watch.time, "time", time.monotonic), \
+                mock.patch.object(watch, "play", play), \
+                mock.patch.object(watch, "Watcher", return_value=watcher):
+            watch.loop(mock.Mock(), mock.Mock(), stop, lambda: "natural", seen=seen.append,
+                       live=lambda: True)
+        self.assertIn([[1]], seen)
+
+
+class TouchTest(unittest.TestCase):
+    def phone(self, script):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        phone = watch.Phone.__new__(watch.Phone)
+        phone.adb, phone.serial = str(Path(folder.name) / "adb.bat"), "pretend"
+        Path(phone.adb).write_text("@echo off\n" + script)
+        return phone
+
+    def test_says_which_are_done(self):
+        done = []
+        self.phone("echo touched 0\necho touched 2\n").touch([[(1, 1)]] * 3, [0] * 3, done.append)
+        self.assertEqual(done, [0, 2])
+
+    def test_problems(self):
+        for script, problem in (("echo java.lang.SecurityException: no 1>&2\nexit 255", "blocks"),
+                                ("exit 1", "Lost the phone")):
+            with self.subTest(problem), self.assertRaisesRegex(watch.PhoneError, problem):
+                self.phone(script).touch([[(1, 1)]], [0])
+
+
 class StopTest(unittest.TestCase):
     def test_no_tap_after_stop(self):
         stop, phone = threading.Event(), mock.Mock()
@@ -294,7 +414,7 @@ class StopTest(unittest.TestCase):
         def play(watcher, marks, player, touch, mode):
             stop.set()                           # Stop is pressed while it is thinking
             touch([[(1, 1)]], [0])
-        watcher = mock.Mock(on_screen=True, status="Solved")
+        watcher = pretend_watcher()
         with mock.patch.object(watch, "play", play), \
                 mock.patch.object(watch, "Watcher", return_value=watcher):
             watch.loop(phone, mock.Mock(), stop, lambda: "fast")
@@ -308,7 +428,7 @@ class StopTest(unittest.TestCase):
                 player.wait(1.1)
                 touch([[(1, 1)]], [0])
                 stop.set()
-            watcher = mock.Mock(on_screen=True, status="Solved")
+            watcher = pretend_watcher()
             watcher.glance.return_value = [[0]] if still_there else None
             with mock.patch.object(watch, "play", play), \
                     mock.patch.object(watch, "Watcher", return_value=watcher):
@@ -322,7 +442,7 @@ class StopTest(unittest.TestCase):
         def play(*_):
             now[0] += LOST * 2
             stop.set()
-        watcher = mock.Mock(on_screen=True, status="Solved")
+        watcher = pretend_watcher()
         with mock.patch.object(watch, "play", play), \
                 mock.patch.object(watch, "Watcher", return_value=watcher):
             watch.loop(mock.Mock(), mock.Mock(), stop, lambda: "natural", lambda: queue)
@@ -340,7 +460,7 @@ class StopTest(unittest.TestCase):
 
         stop, phone = threading.Event(), mock.Mock()
         phone.touch.side_effect = lambda *_: stop.set()      # Stop is pressed during the first
-        watcher = mock.Mock(on_screen=True, status="Solved")
+        watcher = pretend_watcher()
         with mock.patch.object(watch, "play", lambda w, m, p, touch, mode: touch(stars, pauses)), \
                 mock.patch.object(watch, "Watcher", return_value=watcher):
             watch.loop(phone, mock.Mock(), stop, lambda: "natural")
@@ -354,7 +474,7 @@ class StopTest(unittest.TestCase):
             mode[0] = None
             cut.append(player.wait(5))
             stop.set()
-        watcher = mock.Mock(on_screen=True, status="Solved")
+        watcher = pretend_watcher()
         began = time.time()
         with mock.patch.object(watch, "play", play), \
                 mock.patch.object(watch, "Watcher", return_value=watcher):

@@ -340,6 +340,21 @@ def read_board(a, size=None):
     return grid, region_colours(board, grid), (x0 - rim, y0 - rim, x1 + rim, y1 + rim)
 
 
+def read_again(a, seen):
+    """What read_board gave before, brought up to date in a fraction of the time, if that board is
+    still there. Otherwise None: it moved, changed, dimmed or got covered."""
+    grid, _, (x0, y0, x1, y1) = seen
+    n, rim = len(grid), round((x1 - x0) / 132)   # the rim read_board added
+    board = a[y0 + rim:y1 - rim, x0 + rim:x1 - rim]
+    if read_borders(board, n) != (grid, n):
+        return None
+    colours = region_colours(board, grid)
+    vivid = np.array([max(c) - min(c) > 80 and max(c) > 110 for c in colours])[np.array(grid)]
+    if min(vivid.mean(0).min(), vivid.mean(1).min()) < .6:   # find_board would not see it either
+        return None
+    return grid, colours, seen[2]
+
+
 def solve_board(grid, stars=None, budget=60.0):
     """-> (solutions found, star count); more than one solution means a misread board."""
     n = len(grid)

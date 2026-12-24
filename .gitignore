@@ -3,7 +3,7 @@
 build/
 dist/
 
-# Written by the app while it runs
+# Boards solved by hand, and what the app wrote here before it moved to %APPDATA%
 astrella-settings.json
 auto-solve-log.txt
 solved/

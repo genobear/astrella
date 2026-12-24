@@ -11,7 +11,7 @@ from PIL import Image, ImageTk
 from tournament import Tournament
 from watch import HOME, Phone, loop
 
-SETTINGS = HOME / "astrella-settings.json"
+SETTINGS = HOME / "settings.json"
 BG, PANEL, FIELD, TEXT, DIM, ACCENT = "#14142a", "#1e2044", "#2b2e5c", "#e6e8ff", "#9a9fd0", "#4a57d0"
 GREY, AMBER, GREEN = "#6b6f99", "#e0a83a", "#4cc26a"
 ADDRESS = re.compile(r"\d{1,3}(\.\d{1,3}){3}:\d{2,5}")
@@ -49,13 +49,13 @@ class App:
         self.build_auto()
         self.build_bottom()
         self.view = tk.Label(root, bg=BG, fg=DIM, font=(FONT, 12),
-                             text="Solved boards appear here")
+                             text="Press Start, and solved boards appear here")
         self.view.pack(expand=True, fill="both")
 
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.set_top()
+        self.disconnect()                        # the user presses Start, every time
         self.poll()
-        self.connect()
 
     # -------------------------------------------------------------- layout ----
     def button(self, parent, text, command, colour=FIELD):
@@ -81,12 +81,12 @@ class App:
         self.top.pack(fill="x")
         row = tk.Frame(self.top, bg=PANEL)
         row.pack(fill="x")
-        self.connect_button = self.button(row, "Connect", self.toggle, ACCENT)
+        self.connect_button = self.button(row, "Start", self.toggle, ACCENT)
         self.connect_button.pack(side="right")
         self.button(row, "Pair a phone", self.toggle_pairing).pack(side="right", padx=p(8))
         self.dot = self.label(row, "\u25cf", GREY, 14)
         self.dot.pack(side="left")
-        self.status = self.label(row, "Not connected", TEXT, 11)
+        self.status = self.label(row, "", TEXT, 11)
         self.status.configure(wraplength=p(320))
         self.status.pack(side="left", padx=p(6))
 
@@ -128,7 +128,7 @@ class App:
         p = self.px
         row = tk.Frame(self.top, bg=PANEL)
         row.pack(fill="x", pady=(p(8), 0))
-        self.auto_on = tk.BooleanVar(value=False)            # never starts tapping by itself
+        self.auto_on = tk.BooleanVar(value=self.saved.get("auto", False))
         self.auto_mode = tk.StringVar(value=self.saved.get("mode", "natural"))
         self.tick(row, tk.Checkbutton, "Auto-solve", self.set_auto,
                   variable=self.auto_on).pack(side="left")
@@ -140,12 +140,13 @@ class App:
             button.pack(side="left", padx=(p(14), 0))
         self.build_queue()
         self.set_auto()
+        self.set_queue()
 
     def build_queue(self):
         p = self.px
         row = tk.Frame(self.top, bg=PANEL)
         row.pack(fill="x", pady=(p(4), 0))
-        self.queue_on = tk.BooleanVar(value=False)           # never starts by itself either
+        self.queue_on = tk.BooleanVar(value=self.saved.get("queue", False))
         self.tick(row, tk.Checkbutton, "Auto-queue tournaments", self.set_queue,
                   variable=self.queue_on).pack(side="left")
         self.label(row, "How many").pack(side="left", padx=(p(14), p(6)))
@@ -237,7 +238,10 @@ class App:
             self.code.delete(0, "end")
             if self.pairing.winfo_ismapped():
                 self.toggle_pairing()
-            self.connect()
+            if self.stop:
+                self.connect()
+            else:
+                self.say(GREY, "Paired - press Start")
 
     def toggle(self):
         self.disconnect() if self.stop else self.connect()
@@ -248,6 +252,8 @@ class App:
             self.say(AMBER, "The address needs its port, like 192.168.1.20:41234")
             return
         self.disconnect()
+        if self.tournament:
+            self.tournament.resume()
         self.stop = stop = threading.Event()
         self.connect_button.configure(text="Stop", bg=FIELD)
         self.say(AMBER, "Connecting...")
@@ -275,8 +281,8 @@ class App:
         if self.stop:
             self.stop.set()
         self.stop = None
-        self.connect_button.configure(text="Connect", bg=ACCENT)
-        self.say(GREY, "Not connected")
+        self.connect_button.configure(text="Start", bg=ACCENT)
+        self.say(GREY, "Stopped")
 
     def show(self, connected, status, image, timing):
         self.say(GREEN if connected else AMBER, status)
@@ -302,19 +308,26 @@ class App:
                                       if self.tournament.done.startswith("Fin") else AMBER)
             self.queue_on.set(False)
             self.set_queue()
+        self.save()
         self.draw()
         self.root.after(50, self.poll)
 
     def save(self, **changes):
-        self.saved.update(changes)
+        """Remember the options for the next launch; only writes when one has changed."""
+        new = {**self.saved, "on_top": self.on_top.get(), "auto": self.auto_on.get(),
+               "mode": self.auto_mode.get(), "queue": self.queue_on.get(),
+               "rounds": self.rounds.get(), **changes}
+        if new == self.saved:
+            return
+        self.saved = new
         try:
+            HOME.mkdir(parents=True, exist_ok=True)
             SETTINGS.write_text(json.dumps(self.saved), encoding="utf-8")
         except OSError:
             pass
 
     def close(self):
-        self.save(on_top=self.on_top.get(), mode=self.auto_mode.get(),
-                  rounds=self.rounds.get())
+        self.save()
         if self.stop:
             self.stop.set()
         self.root.destroy()

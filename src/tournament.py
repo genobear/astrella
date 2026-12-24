@@ -25,6 +25,10 @@ class Tournament:
         """A board is on screen."""
         self.running, self.known_at, self.pressed = True, self.clock(), None
 
+    def resume(self):
+        """The app was stopped for a while: carry on, without counting that time as lost."""
+        self.known_at, self.pressed = self.clock(), None
+
     def count(self):
         return f"Tournament {self.finished + 1} of {self.limit}"
 

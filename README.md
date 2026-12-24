@@ -11,10 +11,11 @@ cover the rules, modes and controls.
 
 1. Install adb, which talks to the phone: `winget install Google.PlatformTools`
 2. Download the exe from the latest release and run it. It keeps its settings, log and saved
-   boards in the folder it is in.
+   boards in `%APPDATA%\Astrella`, so the exe can go anywhere.
 3. On the phone, turn on **Developer options > Wireless debugging**, on the same wifi as the PC.
 4. The first time, press **Pair a phone** and copy in the address and code from **Pair device with
    pairing code** on the phone. After that the app finds the phone by itself.
+5. Press **Start**. The app always opens stopped, and **Stop** stops it again at any time.
 
 | Option | What it does |
 |---|---|
@@ -22,7 +23,9 @@ cover the rules, modes and controls.
 | Auto-solve, Natural | Solves step by step at a person's pace, X's included |
 | Auto-queue tournaments | Enters and plays the number of tournaments you set, **paying the coin entry each time** |
 
-Both are off each time the app starts, and the phone is only touched while one is on.
+The app remembers your options between launches. The phone is only touched while one of these is on
+and the app is started, so with auto-queue left on, pressing **Start** carries on entering
+tournaments.
 
 ## Solving a screenshot
 

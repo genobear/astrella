@@ -4,7 +4,7 @@ The phone is only ever touched while Auto-solve is on, and then only on the boar
 or, while the tournament queue is on, on the buttons tournament.py picks.
 The window is in app.py, the auto-solving in play.py.
 """
-import gzip, io, os, select, shutil, socket, struct, subprocess, sys, time
+import gzip, io, os, select, shutil, socket, struct, subprocess, time
 from pathlib import Path
 
 import numpy as np
@@ -14,8 +14,7 @@ from play import STUCK, Player, read_marks
 from solve import read_board, render, solve_board
 
 WIDTH = 864                      # phone frames are scaled to this before reading
-HOME = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
-        else Path(__file__).resolve().parents[1])
+HOME = Path(os.environ.get("APPDATA") or Path.home()) / "Astrella"   # everything the app writes
 SOLVED = HOME / "solved"
 LOG = HOME / "auto-solve-log.txt"
 CAPTURE = {                      # fastest first; the first one the phone supports is used
@@ -271,7 +270,7 @@ class Watcher:
         self.misses += 1
         self.status = "Board on screen, but not readable yet"
         if self.misses == 5:                     # keep one example so the reader can be fixed
-            SOLVED.mkdir(exist_ok=True)
+            SOLVED.mkdir(parents=True, exist_ok=True)
             path = SOLVED / f"unread-{time.strftime('%Y%m%d-%H%M%S')}.png"
             frame.save(path)
 
@@ -312,7 +311,7 @@ def queue_step(tournament, frame, touch):
     if point:
         touch([[point]], [0])
     if tournament.done and tournament.done.startswith("Stopped"):
-        SOLVED.mkdir(exist_ok=True)              # keep the screen so it can be taught
+        SOLVED.mkdir(parents=True, exist_ok=True)            # keep the screen so it can be taught
         frame.save(SOLVED / f"unknown-{time.strftime('%Y%m%d-%H%M%S')}.png")
     return status
 
@@ -328,6 +327,10 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None):
         mode, end = auto(), time.time() + seconds
         while time.time() < end and auto() == mode and not stop.wait(.05):
             pass
+
+    def touch(*strokes):                         # Stop cuts a pause short: do not tap after it
+        if not stop.is_set():
+            phone.touch(*strokes)
     player, playing = Player(None, wait), None
     while not stop.is_set():
         t = time.time()
@@ -349,7 +352,7 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None):
                 tournament.playing()
             elif watcher.status == "Waiting for a board":
                 try:
-                    emit(True, queue_step(tournament, frame, phone.touch), None, "")
+                    emit(True, queue_step(tournament, frame, touch), None, "")
                 except Exception as e:
                     emit(not isinstance(e, PhoneError), f"Tournament: {e}", None, "")
                 stop.wait(.5)
@@ -362,7 +365,7 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None):
             player, playing = Player(None, wait), mode
         if mode and watcher.on_screen and not stop.is_set():
             try:
-                move = play(watcher, player, phone.touch, mode)
+                move = play(watcher, player, touch, mode)
             except PhoneError as e:
                 emit(False, str(e), None, "")
                 phone.serial = None

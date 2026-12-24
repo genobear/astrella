@@ -32,6 +32,10 @@ list and how to build and release.
 
 - `Astrella.exe` holds its own copy of the code: after changing `src/`, close the app and run
   `powershell -ExecutionPolicy Bypass -File build.ps1`.
+- The app keeps everything it writes in `%APPDATA%\Astrella` (`HOME` in `src/watch.py`), also when
+  run from source: `settings.json`, `auto-solve-log.txt` and `solved/`. `src/solve.py` run by hand
+  still saves in the project's own `solved/`.
+- It always opens stopped, and only connects to the phone once Start is pressed.
 - `auto-solve-log.txt` has every auto-solve move: the board as seen (`.x*`), then the cells
   touched, as row,column.
 - Boards the app could not read are saved as `solved/unread-*.png`; use them to fix the reader.

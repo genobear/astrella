@@ -1,14 +1,16 @@
 import { ArrowLeft, Minus, Pin, Play, Plus, Smartphone, Square } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import Board from './Board.jsx'
+import Board, { STAR } from './Board.jsx'
 import Pairing from './Pairing.jsx'
 
 const { tell, listen } = window.engine
+const NOTHING = []                                   // no marks read yet
 const set = (options) => tell({ do: 'set', ...options })
 
 export default function App() {
   const [state, setState] = useState(null)           // what the engine last said; see engine.py
   const [board, setBoard] = useState(null)
+  const [marks, setMarks] = useState(null)           // what is on that board on the phone
   const [crash, setCrash] = useState(null)
   const [versions, setVersions] = useState(null)     // see main/updates.js
   const [paired, setPaired] = useState(null)         // how the last pairing went
@@ -20,7 +22,10 @@ export default function App() {
       if (news.type === 'state') {
         setState(news)
         setCrash(null)
-      } else if (news.type === 'board') setBoard(news)
+      } else if (news.type === 'board') {
+        setBoard(news)
+        setMarks(null)
+      } else if (news.type === 'marks') setMarks(news.marks)
       else if (news.type === 'versions') setVersions(news)
       else if (news.type === 'crashed') {
         setCrash(news.problem)
@@ -34,6 +39,7 @@ export default function App() {
     return stop
   }, [])
 
+  const live = state?.options.view === 'live'        // the board as it is on the phone right now
   const typed = address ?? state?.options.address ?? ''
   const start = () => tell({ do: 'start', address: typed })
 
@@ -80,9 +86,19 @@ export default function App() {
             setAddress={setAddress} start={start} />
         : <main className="stage">
             {board
-              ? <Solved board={board} />
+              ? <div className="fit">
+                  <Board key={`${live}${JSON.stringify(board.stars)}`} board={board}
+                    marks={live ? marks ?? NOTHING : null} />
+                </div>
               : <p className="empty"><Sky />{state?.running
-                  ? 'Open a board on the phone' : 'Press Start, and solved boards appear here'}</p>}
+                  ? 'Open a board on the phone' : 'Press Start, and boards appear here'}</p>}
+            {state && (
+              <footer>
+                <Choice name="view" label="What the board shows" value={state.options.view}
+                  options={[['solved', 'Solved'], ['live', 'Live']]} />
+                {board && <About board={board} marks={marks} live={live} />}
+              </footer>
+            )}
           </main>}
 
       {state && !phoneOpen && <Dock state={state} />}
@@ -100,15 +116,29 @@ function Update({ next, ready, running }) {
   )
 }
 
-function Solved({ board }) {
+function About({ board, marks, live }) {
   const n = board.grid.length
+  const placed = marks ? marks.flat().filter((mark) => mark === STAR).length : 0
   return (
-    <figure>
-      <div className="fit"><Board key={JSON.stringify(board.stars)} board={board} /></div>
-      <figcaption>
-        <b>{n}×{n}</b><b>{board.level}★</b><span>{board.timing}</span>
-      </figcaption>
-    </figure>
+    <p>
+      <b>{n}×{n}</b><b>{board.level}★</b>
+      <span>{live ? `${placed} of ${board.stars.length} stars placed` : board.timing}</span>
+    </p>
+  )
+}
+
+/** Pick one value for an option. */
+function Choice({ name, label, value, options, disabled }) {
+  return (
+    <div className="choice" role="radiogroup" aria-label={label}>
+      {options.map(([each, text]) => (
+        <label key={each}>
+          <input type="radio" name={name} checked={value === each} disabled={disabled}
+            onChange={() => set({ [name]: each })} />
+          <span>{text}</span>
+        </label>
+      ))}
+    </div>
   )
 }
 
@@ -125,22 +155,15 @@ function Sky() {
 }
 
 function Dock({ state: { options, note, finished, running } }) {
-  const { auto, mode, queue, rounds } = options
+  const { auto, mode, queue, rounds, view } = options
   return (
     <section className="dock" aria-label="Playing for you">
       <div className="option">
         <Switch on={auto} change={(on) => set({ auto: on })} label="Auto-solve"
-          hint={!auto ? 'Only shows the answer'
+          hint={!auto ? (view === 'live' ? 'Only watches the phone' : 'Only shows the answer')
             : mode === 'fast' ? 'Places the stars straight away' : 'Plays at a person’s pace'} />
-        <div className="choice" role="radiogroup" aria-label="How to solve">
-          {[['fast', 'Fast'], ['natural', 'Natural']].map(([value, text]) => (
-            <label key={value}>
-              <input type="radio" name="mode" checked={mode === value} disabled={!auto}
-                onChange={() => set({ mode: value })} />
-              <span>{text}</span>
-            </label>
-          ))}
-        </div>
+        <Choice name="mode" label="How to solve" value={mode} disabled={!auto}
+          options={[['fast', 'Fast'], ['natural', 'Natural']]} />
       </div>
       <div className="option">
         <Switch on={queue} change={(on) => set({ queue: on })} label="Auto-queue tournaments"

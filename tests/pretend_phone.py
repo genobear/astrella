@@ -41,6 +41,14 @@ def install(folder, board=BOARD):
             "PATH": f"{folder}{os.pathsep}{os.environ['PATH']}"}
 
 
+def read_marks(folder):
+    while True:
+        try:
+            return json.loads((folder / "marks.json").read_text())
+        except (ValueError, OSError):            # just being written by a tap
+            time.sleep(.005)
+
+
 def screen(folder):
     from PIL import Image, ImageDraw
     from solve import PALETTE, render
@@ -62,7 +70,7 @@ def screen(folder):
                         draw.line(line, fill=(20, 18, 30), width=11)
                     else:
                         draw.line(line, fill=(235, 235, 235), width=3)
-        for r, row in enumerate(json.loads((folder / "marks.json").read_text())):
+        for r, row in enumerate(read_marks(folder)):
             for c, mark in enumerate(row):
                 x, y = (c + .5) * cell, (r + .5) * cell
                 if mark != 1:                    # render() put an X here
@@ -76,8 +84,7 @@ def screen(folder):
 
 
 def touch(folder, script):
-    path = folder / "marks.json"
-    marks = json.loads(path.read_text())
+    marks = read_marks(folder)
     n, last = len(marks), None
     for step in script.split("; "):
         with open(folder / "taps.log", "a") as log:
@@ -100,7 +107,8 @@ def touch(folder, script):
             marks[r][c], last = 2, None
         else:
             marks[r][c], last = int(not marks[r][c]), (r, c)
-    path.write_text(json.dumps(marks))
+        (folder / "marks.json").write_text(json.dumps(marks))
+        time.sleep(.03)                          # a real tap takes a moment as well
 
 
 def adb(folder, args):

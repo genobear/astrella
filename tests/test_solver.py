@@ -199,6 +199,22 @@ class ProcessTest(unittest.TestCase):
         time.sleep(2)
         self.assertEqual(self.taps(), before)
 
+    def test_live_board_follows_the_phone(self):
+        """Fast places every star in one long move, so this also needs the reading during it."""
+        self.tell(do="set", auto=True, mode="fast", view="live")
+        self.tell(do="start")
+        board = self.until(lambda n: n["type"] == "board")
+        stars = lambda n: {(r, c) for r, row in enumerate(n.get("marks", ()))
+                           for c, mark in enumerate(row) if mark == 2}
+        self.assertFalse(stars(self.until(lambda n: n["type"] == "marks")))
+        answer, seen = {tuple(s) for s in board["stars"]}, []
+        while not seen or seen[-1] != answer:
+            seen.append(stars(self.until(stars)))
+        self.assertGreater(len(seen), 1)
+        self.assertTrue(all(some <= answer for some in seen))
+        self.engine.stdin.close()
+        self.engine.wait(5)
+
     def test_ends_when_the_window_dies_while_stopped(self):
         self.tell(do="hello")
         self.until(lambda n: n["type"] == "state")
@@ -210,7 +226,7 @@ class StopTest(unittest.TestCase):
     def test_no_tap_after_stop(self):
         stop, phone = threading.Event(), mock.Mock()
 
-        def play(watcher, player, touch, mode):
+        def play(watcher, marks, player, touch, mode):
             stop.set()                           # Stop is pressed while it is thinking
             touch([[(1, 1)]], [0])
         watcher = mock.Mock(on_screen=True, status="Solved")

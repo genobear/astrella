@@ -30,11 +30,21 @@ detection is in `find_board`, size in `grid_size`, regions in `read_borders` (da
 The game's rules, modes and controls are in the `astrella-game` skill. `README.md` has the file
 list and how to build and release.
 
-- `Astrella.exe` holds its own copy of the code: after changing `src/`, close the app and run
-  `powershell -ExecutionPolicy Bypass -File build.ps1`.
+- The window (`ui/`, Electron and React) only shows things and sends commands. Everything else is
+  Python, behind `src/engine.py`, whose top lists the messages between them.
+- The engine must end when the window does, however that happens, or it would keep tapping the phone
+  and paying entries unseen. `ProcessTest` checks it.
+- Try changes on the pretend phone, not the real one:
+  `python tests/pretend_phone.py npm run dev --prefix ui`.
+- The installed app holds its own copy of the code: after changing `src/` or `ui/`, run
+  `powershell -ExecutionPolicy Bypass -File build.ps1`, then the `Astrella-Setup.exe` it makes. It is
+  an installer because a single portable exe took over 7 seconds to open.
+- Releases update installed copies by themselves (`ui/src/main/updates.js`), as soon as one is
+  published. A build made here is version 0.0.0 and never updates itself. `ui/installer.nsh` is what
+  the installer says and asks when the app is already installed.
 - The app keeps everything it writes in `%APPDATA%\Astrella` (`HOME` in `src/watch.py`), also when
-  run from source: `settings.json`, `auto-solve-log.txt` and `solved/`. `src/solve.py` run by hand
-  still saves in the project's own `solved/`.
+  run from source: `settings.json`, `auto-solve-log.txt`, `solved/` and Electron's own `window/`.
+  `src/solve.py` run by hand still saves in the project's own `solved/`.
 - It always opens stopped, and only connects to the phone once Start is pressed.
 - `auto-solve-log.txt` has every auto-solve move: the board as seen (`.x*`), then the cells
   touched, as row,column.
@@ -43,5 +53,5 @@ list and how to build and release.
   misses it on PCs with VPN or virtual network adapters. Wireless debugging changes its port each
   time it is switched on.
 - The tournament queue reads the buttons with Windows' own text reader. A screen it does not know
-  stops it and is saved as `solved/unknown-*.png`; teach it in `Tournament.step`. The user allows
-  it to pay the coin entry every time.
+  stops it and is saved as `solved/unknown-*.png`; teach it in `Tournament.step`. Turning it
+  on is the player's permission to pay the coin entry every time.

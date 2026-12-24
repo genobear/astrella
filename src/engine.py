@@ -1,0 +1,240 @@
+"""The part of the app behind the window: options, pairing, starting and stopping.
+
+The window (ui/) runs this and talks to it in lines of JSON, commands in on stdin and news out on
+stdout. Closing stdin ends it, so it can never outlive the window and keep playing unseen.
+
+in   {"do": "hello"}                           send everything the window needs to draw itself
+     {"do": "start", "address": ""}  {"do": "stop"}
+     {"do": "set", "auto": true}               any of auto, mode, queue, rounds, on_top
+     {"do": "pair", "address": "", "code": ""}
+out  {"type": "state", ...}                    see Engine.state
+     {"type": "board", "grid", "colours", "stars", "level", "timing"}
+     {"type": "paired", "problem": ""}         no problem: it worked
+"""
+import json, os, queue, re, sys, threading, time
+
+from tournament import Tournament
+from watch import HOME, Phone, loop
+
+SETTINGS = HOME / "settings.json"
+ADDRESS = re.compile(r"\d{1,3}(\.\d{1,3}){3}:\d{2,5}")
+OPTIONS = {"auto": False, "mode": "natural", "queue": False, "rounds": 5, "on_top": True,
+           "address": ""}
+
+
+def clean(options):
+    """Only the options that exist, with values that make sense."""
+    good = {k: bool(options[k]) for k in ("auto", "queue", "on_top") if k in options}
+    if options.get("mode") in ("fast", "natural"):
+        good["mode"] = options["mode"]
+    if str(options.get("rounds", "")).strip().isdecimal():
+        good["rounds"] = min(99, max(1, int(options["rounds"])))
+    if isinstance(options.get("address"), str):
+        good["address"] = options["address"].strip()
+    return good
+
+
+def load_settings():
+    try:
+        return {**OPTIONS, **clean(json.loads(SETTINGS.read_text(encoding="utf-8")))}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return dict(OPTIONS)
+
+
+class Engine:
+    """Everything here runs on one thread, in run(). Other threads only put work in `events`."""
+
+    def __init__(self, send):
+        self.send, self.events = send, queue.Queue()
+        self.options = load_settings()
+        self.stop = None                         # set while started; ends the watching thread
+        self.auto = self.tournament = None       # read by the watching thread
+        self.light, self.status = "off", "Stopped"
+        self.note = None                         # how the last tournament queue ended
+        self.board = self.sent = None
+        self.apply()
+
+    # ------------------------------------------------------------- options ----
+    def apply(self):
+        """Make what the watching thread reads follow the options."""
+        self.auto = self.options["mode"] if self.options["auto"] else None
+        if not self.options["queue"]:
+            self.tournament = None
+        elif not self.tournament:
+            self.tournament = Tournament(self.options["rounds"])
+
+    def set(self, changes):
+        changes = clean(changes)
+        changes.pop("address", None)             # only remembered once it has worked
+        if self.options["queue"] and changes.get("queue", True):
+            changes.pop("rounds", None)          # fixed while the queue is on
+        if changes.get("queue"):                 # it cannot race without solving
+            changes["auto"], self.note = True, None
+        elif changes.get("auto") is False:
+            changes["queue"] = False
+        self.save(changes)
+        self.apply()
+
+    def save(self, changes):
+        new = {**self.options, **changes}
+        if new == self.options:
+            return
+        self.options = new
+        try:
+            HOME.mkdir(parents=True, exist_ok=True)
+            SETTINGS.write_text(json.dumps(new), encoding="utf-8")
+        except OSError:
+            pass
+
+    # --------------------------------------------------------------- phone ----
+    def say(self, light, status):
+        self.light, self.status = light, status
+
+    def start(self, address):
+        if address and not ADDRESS.fullmatch(address):
+            self.say("warn", "The address needs its port, like 192.168.1.20:41234")
+            return
+        self.end()
+        if self.tournament:
+            self.tournament.resume()
+        self.stop = stop = threading.Event()
+        self.say("warn", "Connecting...")
+
+        def emit(*news):
+            self.events.put(lambda: self.show(address, *news) if self.stop is stop else None)
+
+        def work():
+            try:
+                phone = Phone(address)
+            except Exception as e:
+                problem = str(e)
+                self.events.put(lambda: self.failed(stop, problem))
+                return
+            loop(phone, emit, stop, lambda: self.auto, lambda: self.tournament)
+        threading.Thread(target=work, daemon=True).start()
+
+    def failed(self, stop, problem):
+        if self.stop is stop:
+            self.end()
+            self.say("warn", problem)
+
+    def end(self):
+        if self.stop:
+            self.stop.set()
+        self.stop = None
+        self.say("off", "Stopped")
+
+    def show(self, address, connected, status, board, timing):
+        self.say("on" if connected else "warn", status)
+        if connected:
+            self.save({"address": address})      # it worked, so remember it
+        if board:
+            grid, colours, level, stars = board
+            self.board = {"type": "board", "grid": grid, "colours": colours, "stars": stars,
+                          "level": level, "timing": timing}
+            self.send(self.board)
+
+    def pair(self, address, code):
+        if not ADDRESS.fullmatch(address):
+            return self.paired("Enter the address with its port, like 192.168.1.20:37123")
+        if not re.fullmatch(r"\d{6}", code):
+            return self.paired("The code is 6 digits")
+
+        def work():
+            try:
+                Phone().pair(address, code)
+                problem = ""
+            except Exception as e:
+                problem = str(e) or "Pairing failed"
+            self.events.put(lambda: self.paired(problem))
+        threading.Thread(target=work, daemon=True).start()
+
+    def paired(self, problem):
+        self.send({"type": "paired", "problem": problem})
+        if problem:
+            return
+        if self.stop:
+            self.start(self.options["address"])
+        else:
+            self.say("off", "Paired - press Start")
+
+    # ------------------------------------------------------------- talking ----
+    def state(self):
+        return {"type": "state", "running": bool(self.stop), "light": self.light,
+                "status": self.status, "options": self.options, "note": self.note,
+                "finished": self.tournament.finished if self.tournament else 0}
+
+    def do(self, command):
+        what = command.get("do")
+        text = lambda key: str(command.get(key) or "").strip()
+        if what == "hello":
+            self.sent = None                     # a new window: send it all again
+            if self.board:
+                self.send(self.board)
+        elif what == "start":
+            self.start(text("address"))
+        elif what == "stop":
+            self.end()
+        elif what == "set":
+            self.set(command)
+        elif what == "pair":
+            self.pair(text("address"), text("code").replace(" ", ""))
+
+    def update(self):
+        """After every event: notice a queue that ended by itself, and tell the window."""
+        if self.tournament and self.tournament.done:
+            done = self.tournament.done
+            self.set({"queue": False})
+            self.note = {"text": done, "good": done.startswith("Fin")}
+        state = self.state()
+        if state != self.sent:
+            self.sent = state
+            self.send(state)
+
+    def run(self):
+        """Until an event is None."""
+        while (event := self.events.get()) is not None:
+            event()
+            self.update()
+        self.end()
+
+
+def main():
+    # Loading a DLL can hang while another thread waits on stdin, so load the text reader first
+    try:
+        import words                             # noqa: F401
+    except ImportError:
+        pass                                     # only the tournament queue needs it
+    out, sys.stdout = sys.stdout.buffer, sys.stderr          # nothing else may print to the window
+
+    def send(news):
+        out.write(json.dumps(news).encode() + b"\n")
+        out.flush()
+    engine = Engine(send)
+
+    def listen():
+        for line in sys.stdin.buffer:
+            try:
+                command = dict(json.loads(line))
+            except (ValueError, TypeError):
+                continue
+            engine.events.put(lambda command=command: engine.do(command))
+        stop = engine.stop                       # the window is gone
+        if stop:
+            stop.set()
+        engine.events.put(None)
+        time.sleep(2)
+        os._exit(0)                              # in case the other thread is stuck
+    threading.Thread(target=listen, daemon=True).start()
+    try:
+        engine.run()
+    except OSError:                              # the window went away while being told something
+        if engine.stop:
+            engine.stop.set()
+    finally:
+        sys.stderr.flush()
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    main()

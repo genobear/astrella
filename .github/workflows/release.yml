@@ -47,14 +47,22 @@ jobs:
         with:
           python-version: "3.13"
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
       - name: Test and build
         shell: pwsh
-        run: ./build.ps1 -Out dist
+        run: ./build.ps1 -Version $env:VERSION
 
       - name: Create the release
         run: |
-          mv dist/Astrella.exe "dist/Astrella-$VERSION.exe"
           options=(--title "Astrella $VERSION" --target "$GITHUB_SHA" --generate-notes)
           if [[ -n "$NOTES" ]]; then options+=(--notes "$NOTES"); fi
           if [[ "$DRAFT" == "true" ]]; then options+=(--draft); fi
-          gh release create "v$VERSION" "dist/Astrella-$VERSION.exe" "${options[@]}"
+          # installed copies read latest.yml to find the update, and the blockmap to download only
+          # what changed
+          gh release create "v$VERSION" "${options[@]}" build/app/latest.yml \
+            "build/app/Astrella-Setup-$VERSION.exe" "build/app/Astrella-Setup-$VERSION.exe.blockmap"

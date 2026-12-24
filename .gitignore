@@ -11,3 +11,7 @@ solved/
 __pycache__/
 .venv/
 .claude/settings.local.json
+
+# Interface
+node_modules/
+ui/out/

@@ -1,0 +1,60 @@
+{
+  "name": "astrella",
+  "productName": "Astrella",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Watches the phone game Astrella and shows each board solved",
+  "author": "genobear",
+  "license": "MIT",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev --watch",
+    "start": "electron-vite preview",
+    "build": "electron-vite build",
+    "pack": "electron-vite build && electron-builder --win --publish never"
+  },
+  "build": {
+    "appId": "com.genobear.astrella",
+    "directories": {
+      "output": "../build/app"
+    },
+    "files": [
+      "out/**"
+    ],
+    "extraResources": [
+      {
+        "from": "../build/engine",
+        "to": "engine"
+      }
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "../src/astrella.ico"
+    },
+    "nsis": {
+      "artifactName": "Astrella-Setup-${version}.exe",
+      "include": "installer.nsh"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "genobear",
+      "repo": "astrella"
+    }
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.6"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
+}

@@ -1,5 +1,6 @@
-# Builds Astrella.exe into the project folder, or into -Out. Close the app first.
-param([string]$Out = $PSScriptRoot)
+# Builds the installer, Astrella-Setup.exe, into the project folder. The release workflow gives it a
+# version; without one it is 0.0.0, which never replaces itself with a release.
+param([string]$Version = '0.0.0')
 $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot 'src'
 $work = Join-Path $env:TEMP 'astrella-build'
@@ -9,8 +10,20 @@ if (-not (Test-Path $python)) { python -m venv "$work\venv" }
 if ($LASTEXITCODE) { throw 'Could not install the build tools' }
 & $python -m unittest discover -s "$PSScriptRoot\tests"
 if ($LASTEXITCODE) { throw 'Tests failed' }
-& $python -m PyInstaller --noconfirm --onefile --windowed --log-level WARN --name Astrella `
-    --icon "$src\astrella.ico" --add-data "$src\astrella.ico;." --paths $src `
-    --distpath $Out --workpath "$work\build" --specpath $work "$src\app.py"
-if ($LASTEXITCODE) { throw 'Build failed' }
-Write-Output "Built $Out\Astrella.exe"
+
+# the engine, a folder that goes inside the app
+& $python -m PyInstaller --noconfirm --onedir --console --log-level WARN --name engine `
+    --icon "$src\astrella.ico" --paths $src `
+    --distpath "$PSScriptRoot\build" --workpath "$work\build" --specpath $work "$src\engine.py"
+if ($LASTEXITCODE) { throw 'Building the engine failed' }
+
+# the window, with the engine inside
+Push-Location "$PSScriptRoot\ui"
+try {
+    npm.cmd install --no-audit --no-fund
+    if ($LASTEXITCODE) { throw 'Could not install the interface packages' }
+    npm.cmd run pack -- "-c.extraMetadata.version=$Version"
+    if ($LASTEXITCODE) { throw 'Building the window failed' }
+} finally { Pop-Location }
+Copy-Item "$PSScriptRoot\build\app\Astrella-Setup-$Version.exe" "$PSScriptRoot\Astrella-Setup.exe" -Force
+Write-Output "Built $PSScriptRoot\Astrella-Setup.exe, version $Version"

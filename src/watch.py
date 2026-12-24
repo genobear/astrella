@@ -2,7 +2,7 @@
 
 The phone is only ever touched while Auto-solve is on, and then only on the board itself -
 or, while the tournament queue is on, on the buttons tournament.py picks.
-The window is in app.py, the auto-solving in play.py.
+The window is in ui/, what it talks to in engine.py, the auto-solving in play.py.
 """
 import gzip, io, os, select, shutil, socket, struct, subprocess, time
 from pathlib import Path
@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 
 from play import STUCK, Player, read_marks
-from solve import read_board, render, solve_board
+from solve import read_board, solve_board
 
 WIDTH = 864                      # phone frames are scaled to this before reading
 HOME = Path(os.environ.get("APPDATA") or Path.home()) / "Astrella"   # everything the app writes
@@ -228,7 +228,8 @@ class Phone:
 
 # --------------------------------------------------------------- watching ----
 class Watcher:
-    """Feed it frames; it returns a solved board the first time each one is seen."""
+    """Feed it frames; the first time each board is seen it returns the solved board, as
+    (region grid, region colours, stars per row, star cells)."""
 
     def __init__(self):
         self.last, self.misses, self.status = None, 0, ""
@@ -264,7 +265,7 @@ class Watcher:
         self.on_screen = (a, grid, colours, box, frame.width / WIDTH)
         n = len(grid)
         self.status = f"{n}x{n} {k}-star solved"
-        return render(grid, colours, sols[0])
+        return grid, colours, k, sols[0]
 
     def missed(self, frame):
         self.misses += 1
@@ -317,7 +318,7 @@ def queue_step(tournament, frame, touch):
 
 
 def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None):
-    """Watch until `stop` is set; emit(connected, status, solved image or None, timing).
+    """Watch until `stop` is set; emit(connected, status, solved board or None, timing).
 
     auto() says how to play right now: "fast", "natural" or None to only watch.
     queue() gives the Tournament that is being queued for, or None."""
@@ -337,7 +338,7 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None):
         try:
             frame = grab()
             got = time.time()
-            image = watcher.look(frame)
+            board = watcher.look(frame)
         except PhoneError as e:
             emit(False, str(e), None, "")
             stop.wait(2)
@@ -357,10 +358,10 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None):
                     emit(not isinstance(e, PhoneError), f"Tournament: {e}", None, "")
                 stop.wait(.5)
                 continue
-        timing = f"screen {got - t:.2f}s + solve {time.time() - got:.2f}s" if image else ""
+        timing = f"screen {got - t:.2f}s + solve {time.time() - got:.2f}s" if board else ""
         mode = auto()
-        if image or not (mode and watcher.on_screen):
-            emit(True, watcher.status, image, timing)
+        if board or not (mode and watcher.on_screen):
+            emit(True, watcher.status, board, timing)
         if mode != playing:                      # just switched: start with a clear head
             player, playing = Player(None, wait), mode
         if mode and watcher.on_screen and not stop.is_set():

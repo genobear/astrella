@@ -1,7 +1,7 @@
 """Tournament auto-queue: decides what to press on the screens around the races.
 
-It enters any tournament room regardless of who is in it. Races start by themselves, so between
-them it waits.
+It enters a tournament and plays it to the end. Races start by themselves, so between them it
+waits.
 """
 import re, time
 

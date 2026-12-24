@@ -6,7 +6,7 @@ description: How the phone game Astrella works - the Star Battle rules, board si
 # Astrella, the game
 
 Astrella is a Star Battle puzzle game for Android (`com.launion.astrella`), played alone or as a
-race against others on the same board. To solve a screenshot of a board, see `CLAUDE.md`.
+race. To solve a screenshot of a board, see `CLAUDE.md`.
 
 ## Rules
 
@@ -44,8 +44,8 @@ Practice games also have Undo, Clear, Hint (3 per puzzle) and New puzzle buttons
 
 - **Daily puzzle**: one puzzle a day. Afterwards the menu shows "Done today" and "View result".
 - **Quick game**: free practice, alone. Tap the pill at the top to choose the size.
-- **Ranked**: a race for ELO, with leagues and a ranking shared by all players. After a race,
-  "Race Again" starts the next one.
+- **Ranked**: a race for ELO, with leagues and a ranking. After a race, "Race Again" starts the
+  next one.
 - **Tournament**: 16 players, with a coin entry. See below.
 - **The Mine**: "Dig for gold", limited to 3 a day. Not explored yet.
 

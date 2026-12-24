@@ -40,5 +40,4 @@ list and how to build and release.
   time it is switched on.
 - The tournament queue reads the buttons with Windows' own text reader. A screen it does not know
   stops it and is saved as `solved/unknown-*.png`; teach it in `Tournament.step`. The user allows
-  it to pay the coin entry every time. Ranked is left out on purpose: those are real players on a
-  shared ladder.
+  it to pay the coin entry every time.

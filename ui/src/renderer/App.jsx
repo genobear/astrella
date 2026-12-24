@@ -166,7 +166,7 @@ function Sky() {
 }
 
 function Dock({ state: { options, note, finished, running } }) {
-  const { auto, mode, thinking, queue, rounds, view } = options
+  const { auto, mode, think_percent, queue, rounds, view } = options
   return (
     <section className="dock" aria-label="Playing for you">
       <div className="option">
@@ -176,7 +176,7 @@ function Dock({ state: { options, note, finished, running } }) {
         <Choice name="mode" label="How to solve" value={mode} disabled={!auto}
           options={[['fast', 'Fast'], ['natural', 'Natural']]} />
       </div>
-      {auto && mode === 'natural' && <Thinking saved={thinking} />}
+      {auto && mode === 'natural' && <Thinking saved={think_percent} />}
       <div className="option">
         <Switch on={queue} change={(on) => set({ queue: on })} label="Auto-queue tournaments"
           hint={note ? note.text
@@ -199,22 +199,22 @@ function Switch({ on, change, label, hint, tone }) {
   )
 }
 
-/** How much longer to think when no move is obvious, up to MOST_THINKING in engine.py. The range in
- *  the hint is the one in Player.think in play.py. */
+/** How long to think when no move is obvious, up to MOST_THINKING in engine.py. How many seconds that
+ *  is depends on the board: see THINK in play.py. */
 function Thinking({ saved }) {
   const [value, setValue] = useState(saved)          // its own, so that dragging never jumps back
   const change = (e) => {
     setValue(Number(e.target.value))
-    set({ thinking: Number(e.target.value) })
+    set({ think_percent: Number(e.target.value) })
   }
-  const hint = value
-    ? `About ${(value * 0.4).toFixed(1)} to ${(value * 1.6).toFixed(1)}s longer on hard moves`
-    : 'No longer than usual on hard moves'
+  const hint = !value ? 'Never stops to think'
+    : value === 100 ? 'Usual for the board, on hard moves'
+      : `${value > 100 ? 'Longer' : 'Shorter'} than usual on hard moves`
   return (
     <label className="option slider">
-      <span>Thinking time<small>{hint}</small></span>
-      <input type="range" min="0" max="3" step="0.2" value={value} onChange={change}
-        aria-label="Thinking time" aria-valuetext={hint} />
+      <span>Thinking time: {value}%<small>{hint}</small></span>
+      <input type="range" min="0" max="300" step="10" value={value} onChange={change}
+        aria-label="Thinking time" aria-valuetext={`${value}%. ${hint}`} />
     </label>
   )
 }

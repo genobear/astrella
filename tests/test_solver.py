@@ -76,30 +76,29 @@ class ScreenshotTest(unittest.TestCase):
 class ThinkingTest(unittest.TestCase):
     """How long a natural game waits, on a pretend clock."""
 
-    def play(self, thinking, cut=False):
+    def play(self, thinking, cut=False, board=THREE_STAR):
         """-> the waits before obvious moves, those before hard ones, and the stars in each move"""
-        grid = [["ABCDEFGHIJKLMN".index(ch) for ch in row] for row in THREE_STAR.split()]
+        grid = [["ABCDEFGHIJKLMN".index(ch) for ch in row] for row in board.split()]
         (solution, *_), k = solve_board(grid)
-        marks, now, obvious, hard, stars = [[0] * 14 for _ in grid], [0], [], [], []
+        n = len(grid)
+        marks, waits, obvious, hard, stars = [[0] * n for _ in grid], [], [], [], []
 
         def wait(seconds):
-            now[0] += seconds
+            waits.append(seconds)
             return cut
 
-        def touch(moves, pauses):
-            cells = [[(int(y * 14), int(x * 14)) for x, y in m] for m in moves]
+        def touch(moves, _):
+            cells = [[(int(y * n), int(x * n)) for x, y in m] for m in moves]
             stars.append(len({m[0] for m in cells if cells.count(m) == 2}))
-            for move, gap in zip(cells, pauses):
+            for move in cells:
                 for r, c in move:
                     marks[r][c] = 2 if cells.count(move) == 2 else marks[r][c] or 1
-                now[0] += gap
-        player = play.Player(touch, wait, lambda: now[0], lambda: thinking)
+        player = play.Player(touch, wait, lambda: thinking)
         think = player.think
 
         def timed(how_hard, *rest):
-            began = now[0]
             ended = think(how_hard, *rest)
-            (hard if how_hard > play.OBVIOUS else obvious).append(now[0] - began)
+            (hard if how_hard > play.OBVIOUS else obvious).append(waits[-1])
             return ended
         player.think = timed
         for _ in range(100):
@@ -107,17 +106,30 @@ class ThinkingTest(unittest.TestCase):
                 return obvious, hard, stars
         self.fail("it never finished")
 
-    def test_thinks_longer_only_when_nothing_is_obvious(self):
+    def test_thinks_only_when_nothing_is_obvious(self):
         play.random.seed(1)
-        obvious, hard, stars = self.play(0)
-        slow_obvious, slow_hard, slow_stars = self.play(3)
-        self.assertEqual((sum(stars), sum(slow_stars)), (42, 42))
-        self.assertGreater(max(slow_stars), 1)               # obvious stars still go together
-        self.assertLess(max(obvious + slow_obvious), 1.7)
         mean = lambda waits: sum(waits) / len(waits)
-        self.assertGreater(mean(slow_hard), mean(hard) + 1.5)
-        self.assertGreater(max(slow_hard) - min(slow_hard), 1)       # never the same wait twice
-        self.assertEqual(len(set(slow_hard)), len(slow_hard))
+        runs = {share: self.play(share) for share in (0, 1, 2)}
+        for obvious, hard, stars in runs.values():
+            self.assertEqual(sum(stars), 42)
+            self.assertGreater(max(stars), 1)                # obvious stars go together
+            self.assertLess(max(obvious), 1.6)
+            self.assertEqual(len(set(hard)), len(hard))      # never the same wait twice
+        none, usual, double = (mean(runs[share][1]) for share in (0, 1, 2))
+        self.assertLess(none, 1.6)
+        self.assertGreater(usual, none + 2)
+        self.assertTrue(1.6 < (double - none) / (usual - none) < 2.4)        # a real percentage
+
+    def test_thinks_longer_with_more_stars(self):
+        play.random.seed(1)
+        self.assertLess(max(self.play(1, board=ONE_STAR)[1]), 3)
+        self.assertGreater(max(self.play(1)[1]), 5)
+
+    def test_many_small_steps_do_not_drag(self):
+        with mock.patch.dict(play.THINK, {3: (6, 10)}):
+            play.random.seed(1)
+            hard = self.play(1)[1]
+        self.assertLess(sum(hard) - 1.6 * len(hard), 16)
 
     def test_no_move_when_cut_short(self):
         self.assertEqual(self.play(1, cut=True)[2], [])
@@ -153,15 +165,15 @@ class EngineTest(unittest.TestCase):
     def test_remembers_options(self):
         e = self.open()
         self.assertEqual((e.auto, e.tournament), (None, None))
-        e.do({"do": "set", "on_top": False, "mode": "fast", "rounds": 7, "thinking": 1.4})
+        e.do({"do": "set", "on_top": False, "mode": "fast", "rounds": 7, "think_percent": 140})
         e.do({"do": "set", "queue": True})       # turns auto-solve on too
 
         e = self.open()
         self.assertEqual((e.auto, e.tournament.limit), ("fast", 7))
         self.assertFalse(e.options["on_top"])
-        self.assertEqual(e.options["thinking"], 1.4)
-        e.do({"do": "set", "thinking": 99})
-        self.assertEqual(e.options["thinking"], engine.MOST_THINKING)
+        self.assertEqual(e.options["think_percent"], 140)
+        e.do({"do": "set", "think_percent": 999})
+        self.assertEqual(e.options["think_percent"], engine.MOST_THINKING)
         self.assertIsNone(e.stop)
         self.phone.assert_not_called()
 
@@ -179,7 +191,7 @@ class EngineTest(unittest.TestCase):
         options = self.open().options
         self.assertEqual((options["on_top"], options["auto"], options["mode"], options["rounds"]),
                          (False, True, "fast", 2))
-        for broken in ("", "[1]", '{"rounds": "many", "mode": 3, "thinking": "x"}'):
+        for broken in ("", "[1]", '{"rounds": "many", "mode": 3, "think_percent": "x"}'):
             self.settings.write_text(broken)
             self.assertEqual(self.open().options, engine.OPTIONS)
 
@@ -287,6 +299,35 @@ class StopTest(unittest.TestCase):
                 mock.patch.object(watch, "Watcher", return_value=watcher):
             watch.loop(phone, mock.Mock(), stop, lambda: "fast")
         phone.touch.assert_not_called()
+
+    def test_no_tap_if_the_board_went_while_thinking(self):
+        for still_there in (True, False):
+            stop, phone = threading.Event(), mock.Mock()
+
+            def play(watcher, marks, player, touch, mode):
+                player.wait(1.1)
+                touch([[(1, 1)]], [0])
+                stop.set()
+            watcher = mock.Mock(on_screen=True, status="Solved")
+            watcher.glance.return_value = [[0]] if still_there else None
+            with mock.patch.object(watch, "play", play), \
+                    mock.patch.object(watch, "Watcher", return_value=watcher):
+                watch.loop(phone, mock.Mock(), stop, lambda: "natural")
+            self.assertEqual(phone.touch.called, still_there)
+
+    def test_thinking_is_not_time_lost_in_the_queue(self):
+        now, stop = [0], threading.Event()
+        queue = Tournament(5, lambda: now[0])
+
+        def play(*_):
+            now[0] += LOST * 2
+            stop.set()
+        watcher = mock.Mock(on_screen=True, status="Solved")
+        with mock.patch.object(watch, "play", play), \
+                mock.patch.object(watch, "Watcher", return_value=watcher):
+            watch.loop(mock.Mock(), mock.Mock(), stop, lambda: "natural", lambda: queue)
+        queue.step([])                           # the race ended meanwhile: nothing known yet
+        self.assertIsNone(queue.done)
 
     def test_stops_during_a_long_move(self):
         stars = [[(i // 2, 0)] for i in range(18)]           # nine double taps

@@ -3,7 +3,7 @@
 Everything works from the board as it is on screen right now, one move per frame, so missed
 taps, taps made by the user and marks the game adds by itself all sort themselves out.
 """
-import random, time
+import random
 
 import numpy as np
 
@@ -186,14 +186,15 @@ class Reasoner:
             count += len(cells)
         return moves
 
-    def effort(self):
-        """How much real thinking the whole board takes, roughly 0 to 1."""
-        stars, crosses, hard = set(), set(), 0
+    def weigh(self, stars, crosses, most):
+        """How much there is left to work out: the weights of all the steps from here together."""
+        stars, crosses, total = set(stars), set(crosses), 0
         while stars != self.solution:
-            for cells, kind, h in self.plan(stars, crosses, 99):
+            moves = self.plan(stars, crosses, most)
+            total += weight(moves[0][2])
+            for cells, kind, _ in moves:
                 (stars if kind == STAR else crosses).update(cells)
-                hard += max(0, h - .2)
-        return min(1, hard / (.45 * self.n * self.k ** .5))
+        return total
 
     @staticmethod
     def answer(certain, blocked, hard):
@@ -201,9 +202,14 @@ class Reasoner:
 
 
 # ---------------------------------------------------------------- playing ----
-# seconds a natural game should take, from an easy board to a hard one
-PACE = {5: (8, 16), 6: (10, 20), 7: (12, 22), 8: (14, 24), 9: (18, 30), 10: (58, 72),
-        11: (68, 84), 12: (78, 96), 13: (88, 106), 14: (96, 114)}
+# For each number of stars: about how many seconds a natural game thinks when no move is obvious, and
+# the most it thinks in a whole game, for boards that need a lot of small steps
+THINK = {1: (1.2, 12), 2: (4, 35), 3: (6, 100)}
+
+
+def weight(hard):
+    """How long to think about a step this hard, where 1 is usual: nothing for an obvious one."""
+    return .8 + 1.2 * hard if hard > OBVIOUS else 0
 
 
 def strokes(cells, at, drags):
@@ -235,12 +241,11 @@ class Player:
     """One step() per frame. `touch(strokes, pauses)` gets lists of (x, y) board fractions, each
     followed by a pause: one point is a tap, several are a drag. In the game a tap makes an X
     (or clears one), a double tap a star, and a drag a line of X's.
-    `wait(seconds)` is true if it was cut short. `thinking()` is about how many seconds longer than
-    its usual pace a natural game thinks whenever there is no obvious move."""
+    `wait(seconds)` is true if it was cut short. `thinking()` is how long a natural game thinks
+    when no move is obvious, where 1 is as long as THINK says."""
 
-    def __init__(self, touch, wait, clock=time.time, thinking=lambda: 0):
-        self.touch, self.wait, self.clock, self.drags = touch, wait, clock, True
-        self.thinking = thinking
+    def __init__(self, touch, wait, thinking=lambda: 1):
+        self.touch, self.wait, self.thinking, self.drags = touch, wait, thinking, True
         self.new_game(None, None, ())
 
     def new_game(self, grid, k, solution):
@@ -249,8 +254,7 @@ class Player:
         self.before, self.stuck, self.at, self.moves = None, 0, None, []
         self.crossed, self.dragged, self.assumed = set(), set(), set()
         self.starred, self.failed, self.checked = set(), {}, False
-        self.start = self.target = None
-        self.extra = 0                           # seconds of longer thinking: not part of the pace
+        self.usual = None                        # seconds to think about a step of weight 1
 
     def step(self, grid, k, solution, marks, mode):
         """Make one move. -> status text, or None when there is nothing to do."""
@@ -291,19 +295,15 @@ class Player:
         elif wrong:
             plan = []
         else:
-            if self.start is None:
-                self.start = self.clock()
-                low, high = PACE.get(n, PACE[14] if n > 14 else PACE[5])
-                effort = self.mind.effort() * .7 + random.random() * .3
-                # part of the board may be filled in already
-                share = 1 - len(stars) / len(self.solution)
-                self.target = (low + (high - low) * effort) * share
-                self.done = len(stars)
-            plan = self.mind.plan(stars, crosses, 8 if k > 1 else 6 + n)
-            if self.think(plan[0][2], len(stars), not stars and not crosses):
+            most = 8 if k > 1 else 6 + n
+            if self.usual is None:
+                each, game = THINK.get(k, THINK[3])
+                self.usual = min(each, game / max(1, self.mind.weigh(stars, crosses, most)))
+            plan = self.mind.plan(stars, crosses, most)
+            if self.think(plan[0][2], k, not stars and not crosses):
                 return "Solving..."              # stopped or switched while thinking
 
-        slow = self.thinking()
+        slow = .5 + self.thinking() / 2
         moves, pauses = [[x] for x in sorted(wrong)], [.1] * len(wrong)
         self.crossed, self.dragged, self.starred = set(), set(), set()
         for cells, kind, _ in plan:
@@ -312,7 +312,7 @@ class Player:
                 double = kind == STAR and self.failed.get(m[0], 0) % 3 != 1
                 moves += [m] * (2 if double else 1)
                 gap = 0 if mode == "fast" else random.uniform(
-                    *((.08 + .02 * slow, .25 + .1 * slow) if kind == STAR else (.02, .08)))
+                    *((.1 * slow, .35 * slow) if kind == STAR else (.02, .08)))
                 pauses += [0, gap] if double else [gap]
                 if len(m) > 1:
                     self.dragged |= set(m)
@@ -325,18 +325,9 @@ class Player:
         self.wait(SETTLE)
         return "Solving..."
 
-    def think(self, hard, placed, opening):
-        """Pause as long as this step deserves, stretched or cut to finish on target: only a moment
-        for an obvious move, longer when there is something to work out. -> true if cut short"""
-        total = len(self.solution)
-        due = self.target * (placed - self.done) / max(1, total - self.done)
-        ahead = due - (self.clock() - self.start - self.extra)
-        pause = random.uniform(.7, 1.2) if opening else random.uniform(.05, .2) + hard * 1.2
-        # the pace often wants more than the most allowed, so that has to be random as well
-        most, longer = random.uniform(.4, 1.6), 0
-        if hard > OBVIOUS:
-            size = .8 + 1.2 * hard
-            most = random.uniform(1.5, 6.5) * size
-            longer = self.thinking() * random.uniform(.4, 1.6) * size
-        self.extra += longer
-        return self.wait(min(most, max(.05, pause + ahead * .6)) + longer)
+    def think(self, hard, k, opening):
+        """Pause before a step: a moment for an obvious one, longer when there is something to work
+        out, and never the same twice. -> true if cut short"""
+        pause = random.uniform(.7, 1.2) if opening else random.uniform(.2, .5 * k)
+        return self.wait(pause + self.usual * self.thinking() * weight(hard)
+                         * random.uniform(.4, 1.6))

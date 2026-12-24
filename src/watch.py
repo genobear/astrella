@@ -360,7 +360,7 @@ def pieces(moves, pauses):
 
 
 def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda marks: None,
-         live=lambda: False, thinking=lambda: 0):
+         live=lambda: False, thinking=lambda: 1):
     """Watch until `stop` is set; emit(connected, status, solved board or None, timing).
 
     auto() says how to play right now: "fast", "natural" or None to only watch.
@@ -378,6 +378,10 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda m
 
     def touch(moves, pauses):                    # Stop cuts a pause short: do not tap after it
         if stop.is_set():
+            return
+        # The race can end during a long think, and then a button may be where the board was
+        if watcher.on_screen and time.time() - t > 1 and (
+                watcher.glance(phone.capture(phone.mode)) is None):
             return
         moved = threading.Event()
         if live() and watcher.on_screen:
@@ -428,6 +432,8 @@ def loop(phone, emit, stop, auto=lambda: None, queue=lambda: None, seen=lambda m
         if mode and watcher.on_screen and not stop.is_set():
             try:
                 move = play(watcher, marks, player, touch, mode)
+                if tournament and not tournament.done:
+                    tournament.playing()         # thinking is not time lost on an unknown screen
             except PhoneError as e:
                 emit(False, str(e), None, "")
                 phone.serial = None
